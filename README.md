@@ -6,27 +6,27 @@ A decentralized certificate program management system built on the Stellar block
 Get the stack running from a clean clone:
 
 ```bash
-# 1. Install root dependencies (this does NOT populate backend/node_modules)
+# 1. Install all dependencies for the entire monorepo (frontend + backend)
+#    npm workspaces hoists shared packages into the root node_modules.
+#    Do NOT run a separate `npm install` inside backend/ or frontend/ —
+#    doing so desyncs the hoisted tree and breaks cross-env/jest/tsc binaries.
 npm install
 
-# 2. Install backend dependencies separately
-(cd backend && npm install)
-
-# 3. Create the compose environment file (docker compose reads ./.env)
+# 2. Create the compose environment file (docker compose reads ./.env)
 #    Every value in .env.example is a required placeholder; docker-compose.yml
 #    fails fast with ${VAR:?} if one is missing or empty.
 cp .env.example .env
 
-# 4. Start Postgres and Redis
+# 3. Start Postgres and Redis
 docker compose up -d postgres redis
 
-# 5. Copy the backend environment file
+# 4. Copy the backend environment file
 cp backend/.env.example backend/.env
 
-# 6. Start development servers (backend :3000, frontend :5173)
+# 5. Start development servers (backend :3000, frontend :5173)
 npm run dev
 
-# 7. Verify the API is running
+# 6. Verify the API is running
 curl http://localhost:3000/api/v1/health
 ```
 
@@ -176,20 +176,27 @@ Friendbot (for testnet funding)
    bash
    git clone https://github.com/Servora/StellarCert.git
    cd stellarcert
-2. Setup Backend
+2. Install all dependencies
    bash
-   cd backend
-   cp .env.example .env
 
-# Edit .env with your configuration
+# Run once from the repo root. npm workspaces installs and hoists all
 
-npm install
-npm run db:migrate
-npm run seed 3. Setup Frontend
+# frontend and backend dependencies automatically.
+
+# Do NOT run `npm install` inside backend/ or frontend/ — that desyncs
+
+# the workspace-hoisted binaries (cross-env, jest, tsc, etc.).
+
+npm install 3. Setup Backend
 bash
-cd ../frontend
-cp .env.example .env
-npm install 4. Setup Stellar (Optional - for contract deployment)
+cp backend/.env.example backend/.env
+
+# Edit backend/.env with your configuration
+
+npm run --workspace=backend db:migrate
+npm run --workspace=backend seed 4. Setup Frontend
+bash
+cp frontend/.env.example frontend/.env 5. Setup Stellar (Optional - for contract deployment)
 bash
 cd ../stellar-contracts
 rustup target add wasm32v1-none

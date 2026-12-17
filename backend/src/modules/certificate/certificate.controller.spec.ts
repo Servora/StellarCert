@@ -563,9 +563,14 @@ describe('CertificateController', () => {
   });
 
   describe('getMyCertificates', () => {
-    it('delegates to findForRecipient with the caller id and paging', async () => {
+    it('delegates to findForRecipient with the caller id and paging, mapping each result', async () => {
       const mockCerts = [{ id: 'cert-1', recipientEmail: 'alice@example.com' }];
       certificateService.findForRecipient.mockResolvedValueOnce(mockCerts);
+      const mappedCert = {
+        id: 'cert-1',
+        issueDate: '2026-01-01T00:00:00.000Z',
+      };
+      certificateMapper.toResponse.mockReturnValueOnce(mappedCert as any);
 
       const user = {
         id: 'user-123',
@@ -582,7 +587,11 @@ describe('CertificateController', () => {
         2,
         5,
       );
-      expect(result).toEqual(mockCerts);
+      // The frontend reads issueDate/expiryDate aliases, which only the
+      // mapper adds — returning raw entities here regressed to "Invalid
+      // Date" in the wallet UI (#1448).
+      expect(certificateMapper.toResponse).toHaveBeenCalledWith(mockCerts[0]);
+      expect(result).toEqual([mappedCert]);
     });
   });
 

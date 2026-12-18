@@ -1,124 +1,184 @@
-# Contributing — Local setup and IssuerProfile update
+# Contributing to StellarCert
 
-This repo contains backend (NestJS), frontend (Vite + React), and Soroban contracts.
+Thank you for contributing to StellarCert. This guide explains how to set up the project, make changes, run validation, and submit a pull request.
 
-Goal: ensure `IssuerProfile` uses real API data by default and allow optionally using dummy data.
+## Before you start
 
-Quick start (development)
+- Check existing issues and pull requests to avoid duplicating work.
+- Open an issue for substantial features or architectural changes before implementation.
+- Keep pull requests focused on one issue or change.
+- Do not commit secrets, private keys, credentials, or environment-specific configuration.
 
-1. Start the services the backend depends on (Postgres + Redis) using the
-   dependencies-only compose target:
+## Prerequisites
+
+Install the tools needed for the area you plan to change:
+
+- Node.js 26 for backend development and CI parity
+- npm
+- Docker with Docker Compose v2
+- Rust and Cargo for Soroban contract work
+- The optional Stellar CLI and Rust `wasm32v1-none` target for contract deployment/build workflows
+
+Docker is required for the local Postgres and Redis dependencies.
+
+## Local setup
+
+From the repository root:
 
 ```bash
-# from repo root — starts Postgres on 5432 and Redis on 6379 and returns
-# only once both report healthy
+npm install
+(cd backend && npm install)
+cp .env.example .env
+cp backend/.env.example backend/.env
 npm run dev:deps
+npm run dev
 ```
 
-This uses `docker-compose.dev.yml`, which contains **only** Postgres and Redis,
-so it does not build the backend/frontend images the full `docker-compose.yml`
-stack needs. The two files describe the same containers and volumes (same
-project, same credentials, same ports), so you can switch between
-`npm run dev:deps` and `docker-compose up` without duplicating data.
+The development servers are available at:
 
-| Command                 | What it does                                  |
-| ----------------------- | --------------------------------------------- |
-| `npm run dev:deps`      | Start Postgres + Redis, wait until healthy    |
-| `npm run dev:deps:logs` | Follow their logs                             |
-| `npm run dev:deps:down` | Stop them (data is kept in the named volumes) |
+- Frontend: `http://localhost:5173`
+- Backend: `http://localhost:3000`
+- Backend API: `http://localhost:3000/api/v1`
 
-Requires Docker Compose v2 (`docker-compose` as shipped with Docker Desktop).
-
-To wipe the data and start from an empty database, run
-`docker-compose -f docker-compose.dev.yml down -v`.
-
-Storage is optional in `backend/.env.example`: `STORAGE_REQUIRED=false`, with
-the S3/MinIO connection settings commented out. The dev compose stack does not
-start MinIO or create a storage bucket. File upload/download operations need a
-separately configured S3-compatible service; the rest of the app can start
-without it and logs a missing-storage warning.
-
-If you copied an older example to `backend/.env`, set `STORAGE_REQUIRED=false`
-and remove or comment out the old `STORAGE_ENDPOINT`, `STORAGE_REGION`,
-`STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` and `STORAGE_BUCKET` entries unless
-you intentionally configured that service. Changing the required flag alone
-does not disable an already configured S3 client. Do not assume that a service
-listening on `localhost:9000` is MinIO.
-
-To enable storage, provision S3/MinIO, create the bucket, and set the commented
-`STORAGE_*` values in `backend/.env.example` to match your service in
-`backend/.env`. Set `STORAGE_REQUIRED=true` if missing storage configuration
-should prevent startup. The "S3 storage client initialized successfully" message
-only confirms client construction, not endpoint connectivity or bucket access;
-verify an upload/download against your intended bucket separately.
-
-2. Build and run the backend (recommended in a separate terminal). Provide required env vars — at minimum the backend requires `JWT_SECRET` and DB connection info. Example `.env` values:
+You can stop dependencies while retaining their Docker volumes with:
 
 ```bash
-# Example env (create .env or export in shell)
-export NODE_ENV=development
-export PORT=3000
-export DB_HOST=localhost
-export DB_PORT=5432
-export DB_USERNAME=stellarwave_user
-export DB_PASSWORD=stellarwave_password
-export DB_NAME=stellarwave
-export JWT_SECRET=dev-secret
-export JWT_EXPIRES_IN=24h
-export ALLOWED_ORIGINS=http://localhost:5173
+npm run dev:deps:down
 ```
 
-Then start the backend:
+To remove the development volumes and reset local data:
+
+```bash
+docker compose -f docker-compose.dev.yml down -v
+```
+
+`backend/.env.example` contains the supported local configuration. At minimum, configure `JWT_SECRET` and database settings. Storage is optional unless `STORAGE_REQUIRED=true`; use a separately provisioned S3-compatible service before enabling uploads.
+
+## Project layout
+
+- `frontend/` — React and Vite application
+- `backend/` — NestJS API
+- `stellar-contracts/` — Soroban smart contracts
+- `docker-compose*.yml` — local and full-stack container configuration
+- `.github/workflows/` — continuous integration and automation
+- `docs/` — project documentation
+
+## Making changes
+
+Create a branch from the latest `main` or `develop` branch:
+
+```bash
+git switch main
+git pull --ff-only
+git switch -c <type>/<short-description>
+```
+
+Use a descriptive commit message that explains the change, for example:
+
+```text
+fix: validate issuer certificate expiry
+```
+
+If a change affects behavior or configuration, update the relevant documentation, examples, tests, or environment files in the same pull request.
+
+## Validation
+
+Run the checks that cover the files you changed before opening a pull request.
+
+```bash
+# Repository-wide lint, type checks, and tests
+npm run ci:check
+
+# Complete build, including Soroban contracts
+npm run ci:build
+
+# Dependency security audit
+npm run security:audit
+```
+
+Component-specific commands are also available:
+
+```bash
+npm run lint:backend
+npm run lint:frontend
+npm run lint:contracts
+
+npm run typecheck:backend
+npm run typecheck:frontend
+
+npm run test:backend
+npm run test:frontend
+npm run test:contracts
+
+npm run build:backend
+npm run build:frontend
+npm run build:contracts
+```
+
+### Backend tests
 
 ```bash
 cd backend
-npm install
-npm run start:dev
+npm test
+npm run test:cov
+npm run test:e2e
 ```
 
-3. Start frontend (defaults to real API). In a new terminal:
+Backend unit tests run under the package configuration in `backend/package.json`. End-to-end tests require Postgres and Redis; start the local dependencies from the repository root with `npm run dev:deps` before running them.
+
+### Frontend tests
 
 ```bash
 cd frontend
-# Use real API (default)
-VITE_USE_DUMMY_DATA=false npm run dev
-
-# To run with dummy data for offline dev
-VITE_USE_DUMMY_DATA=true npm run dev
+npm test
+npm run test:e2e
+npm run check:api-routes
+npm run check:import-case
 ```
 
-Notes and verification
-
-- The backend defaults line up with what `npm run dev:deps` starts, so the fast loop needs no connection env vars beyond the ones above: `DB_HOST`/`DB_PORT`/`DB_USERNAME`/`DB_PASSWORD`/`DB_NAME` fall back to `localhost:5432` and the `stellarwave_user`/`stellarwave` credentials reserved by `docker-compose.dev.yml` (`backend/src/config/typeorm.config.ts`), and Redis falls back to `localhost:6379` when `REDIS_URL` is unset (`backend/src/app.module.ts`).
-- The frontend reads `VITE_USE_DUMMY_DATA` to decide whether to use hardcoded mock data or call real API endpoints. This was changed to default to `false` (real API) — see `frontend/src/api/endpoints.ts`.
-- Frontend expects backend API at `VITE_API_URL` (defaults to `http://localhost:3000/api/v1`). Set `VITE_API_URL` in your environment or `.env` if your backend runs on a different host/port.
-- Ensure you have an issuer account and valid JWT; the frontend uses `tokenStorage` to attach the Authorization header.
-
-Testing and CI
-
-- The repository contains backend e2e tests (`backend/test`) and a CI workflow `.github/workflows/ci.yml`.
-- Consider adding frontend tests for `IssuerProfile` to cover API integration and rendering.
-
-Security scanning
-
-- The `security-audit` job in `.github/workflows/ci.yml` runs `npm audit` only. It detects known-vulnerable dependency versions but does not analyze the application's own code.
-- Static analysis for the TypeScript and Rust code is performed by CodeQL via `.github/workflows/codeql.yml`. Findings appear under the repository's "Security" tab → "Code scanning alerts".
-- GitHub secret scanning and push protection should be enabled for the repository (Settings → Code security and analysis → "Secret scanning" and "Push protection"). Do not commit JWT secrets, Stellar secret keys, webhook HMAC secrets, or other credentials; use environment variables or a secrets manager instead.
-- Run `npm run security:audit` locally before opening a PR that changes dependencies.
-
-Branch and PR
-
-- I created branch `feat/issuerprofile-real-stats` which includes the change to respect `VITE_USE_DUMMY_DATA`.
-- To push and open a PR:
+Playwright may require an installed browser:
 
 ```bash
-git push -u origin feat/issuerprofile-real-stats
-# then open a PR on GitHub
+cd frontend
+npm run test:e2e:install
 ```
 
-If you'd like, I can:
+### Contract tests
 
-- Start backend+frontend locally here to verify the `IssuerProfile` page (requires setting `JWT_SECRET` and creating a test issuer user), or
-- Add a small integration test to the frontend that mocks `issuerProfileApi` and ensures `IssuerProfile` renders fetched data.
+```bash
+npm run test:contracts
+cd stellar-contracts
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
 
-Tell me which you'd prefer and I'll proceed.
+## Continuous integration
+
+The main CI workflow runs for pushes to `main`, `develop`, and feature branches, and for pull requests. It validates merge markers, import casing, frontend and backend code, backend end-to-end tests and migrations, Docker builds, and dependency security.
+
+Contract changes are covered by the contract workflow and Rust test, lint, format, and audit jobs. CI may run a component only when relevant files change.
+
+Do not weaken a lint, test, type-check, or security rule to make a failing check pass unless the rule itself is explicitly and separately corrected.
+
+## Pull request checklist
+
+Before requesting review, confirm that:
+
+- The change is scoped and easy to understand.
+- Tests cover the new behavior or regression.
+- Existing tests and the relevant linters pass locally.
+- Documentation and environment examples are updated when needed.
+- Database changes include appropriate TypeORM migrations.
+- Frontend API paths remain aligned with backend routes.
+- No credentials or private keys are included in the diff.
+- The pull request describes the motivation, implementation, and any manual verification performed.
+
+## Security
+
+Report vulnerabilities privately to the maintainers instead of opening a public issue when the information could enable exploitation. Never include secrets in issues, logs, screenshots, or example commands.
+
+Run `npm run security:audit` for dependency checks, and review CodeQL findings in GitHub if the repository reports security findings for a change.
+
+## Documentation
+
+Keep documentation accurate and close to the behavior it describes. Update `README.md` for setup or top-level usage changes and update component or module documentation for implementation-specific changes.

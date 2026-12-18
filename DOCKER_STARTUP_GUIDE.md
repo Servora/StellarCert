@@ -55,30 +55,31 @@ docker-compose --profile production --profile monitoring up --build
 
 ## Environment Configuration
 
-### Required Environment Variables
+The root `.env.example` is the template for the compose stack. All variables
+documented in `backend/.env.example` are forwarded to the backend container, so
+optional features can be configured in `.env` without editing
+`docker-compose.yml`.
 
-Create a `.env` file in the project root with the following variables:
+Required values are marked with `${VAR:?}` in `docker-compose.yml` and fail
+fast when missing, including the Postgres/Redis credentials, the Stellar issuer
+keys, and all three JWT secrets (`JWT_SECRET`, `JWT_ACCESS_SECRET`,
+`JWT_REFRESH_SECRET`).
 
-```bash
-# Stellar Configuration
-STELLAR_ISSUER_SECRET_KEY=your_stellar_secret_key_here
-STELLAR_ISSUER_PUBLIC_KEY=your_stellar_public_key_here
+Optional values have safe defaults in `docker-compose.yml` and `.env.example`,
+including:
 
-# JWT Configuration
-JWT_SECRET=your_jwt_secret_key_here
-JWT_EXPIRES_IN=3600
-
-# Optional: Sentry for error tracking
-SENTRY_DSN=https://your_sentry_dsn@sentry.io/project_id
-
-# Optional: Email configuration
-EMAIL_SERVICE=smtp
-EMAIL_HOST=smtp.example.com
-EMAIL_PORT=587
-EMAIL_USERNAME=your_email@example.com
-EMAIL_PASSWORD=your_email_password
-EMAIL_FROM=noreply@example.com
-```
+- Database TLS: `DB_SSL`, `DB_SSL_CA`
+- Server: `SWAGGER_ENABLED`, `TRUST_PROXY`
+- JWT expiries: `JWT_EXPIRES_IN`, `JWT_ACCESS_EXPIRES_IN`,
+  `JWT_REFRESH_EXPIRES_IN`
+- Stellar: `STELLAR_ANCHORING_ENABLED`
+- Sentry: `SENTRY_DSN`, `ENABLE_SENTRY`
+- Email delivery: `EMAIL_SERVICE`, `EMAIL_HOST`, `EMAIL_PORT`,
+  `EMAIL_USERNAME`, `EMAIL_PASSWORD`, `EMAIL_FROM`, `SENDGRID_API_KEY`
+- Bull Board: `BULL_BOARD_ENABLED`, `BULL_BOARD_USERNAME`,
+  `BULL_BOARD_PASSWORD`
+- Audit and duplicate detection: `AUDIT_RETENTION_DAYS`,
+  `DUPLICATE_DETECTION_*`
 
 ### Using the Example Environment File
 

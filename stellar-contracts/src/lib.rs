@@ -72,6 +72,8 @@ mod admin_multisig_test;
 #[cfg(test)]
 mod comprehensive_tests;
 #[cfg(test)]
+mod config_binding_test;
+#[cfg(test)]
 mod crl_test;
 #[cfg(test)]
 mod events_test;
@@ -1561,16 +1563,21 @@ impl CertificateContract {
         true
     }
 
-    pub fn get_multisig_config(env: Env, issuer: Address) -> MultisigConfig {
-        // Only the issuer or the contract admin may read the multisig config
+    /// Read `issuer`'s multisig configuration on behalf of `caller` (#1553).
+    ///
+    /// `issuer` selects which configuration to load and `caller` is the party
+    /// reading it, mirroring [`Self::get_pending_request`]. `caller` must
+    /// authorize the call and must be either that issuer or the contract
+    /// admin, so the admin can inspect any issuer's configuration.
+    pub fn get_multisig_config(env: Env, issuer: Address, caller: Address) -> MultisigConfig {
+        caller.require_auth();
         let admin: Address = env
             .storage()
             .persistent()
             .get(&DataKey::Admin)
             .expect("Contract not initialized");
-        let caller_is_admin = issuer == admin;
-        if !caller_is_admin {
-            issuer.require_auth();
+        if caller != issuer && caller != admin {
+            panic!("Not authorized to view this multisig config");
         }
         env.storage()
             .persistent()

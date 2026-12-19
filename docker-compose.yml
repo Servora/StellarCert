@@ -154,10 +154,9 @@ services:
 
   # Frontend Service (Production - Static files)
   #
-  # This container serves the SPA only. Its nginx.conf intentionally has no /api/
-  # proxy, so it MUST be reached through the reverse proxy below (the `nginx`
-  # service), which routes /api/ to the backend. Running frontend-prod on its own
-  # yields a UI that cannot reach the API. Bring up both together with:
+  # This container serves the SPA, and its nginx.conf also proxies /api/ to the
+  # backend so the SPA works standalone. In production, use the reverse proxy
+  # below (the `nginx` service) as the entry point. Bring up both together with:
   #   docker compose --profile production up frontend-prod nginx
   frontend-prod:
     build:

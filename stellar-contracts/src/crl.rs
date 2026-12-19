@@ -113,6 +113,8 @@ pub(crate) enum DataKey {
     CertContract,
     RevokedCertificate(u32),
     MerkleFrontier,
+    /// Circuit-breaker flag (#1551), kept in instance storage.
+    Paused,
 }
 
 #[contract]
@@ -176,6 +178,7 @@ impl CRLContract {
         reason: RevocationReason,
         serial_number: Option<String>,
     ) {
+        Self::assert_not_paused(&env);
         let issuer = Self::get_issuer(&env);
         // Allow either the configured issuer or an admin to authorize revocations
         let mut authorized = false;
@@ -239,6 +242,7 @@ impl CRLContract {
         reason: RevocationReason,
         serial_number: Option<String>,
     ) {
+        Self::assert_not_paused(&env);
         let cert_contract: Address = env
             .storage()
             .persistent()
@@ -443,6 +447,7 @@ impl CRLContract {
     }
 
     pub fn update_crl_metadata(env: Env, next_update: Option<u64>, issuer: Option<Address>) {
+        Self::assert_not_paused(&env);
         let crl_issuer = Self::get_issuer(&env);
 
         // Only the CRL owner or a configured admin may update CRL metadata.
@@ -482,6 +487,56 @@ impl CRLContract {
     /// Returns true when the CRL is past its `next_update` and should be refreshed (#1367).
     pub fn needs_update(env: Env) -> bool {
         env.ledger().timestamp() >= Self::get_crl_info_internal(&env).next_update
+    }
+
+    // --- Circuit breaker (#1551) ---
+    //
+    // Mirrors `CertificateContract` (#1365). While paused, every entry point
+    // that adds revocations or rewrites CRL metadata panics with "CRL is
+    // paused": `revoke_certificate`, `revoke_certificate_mirrored` and
+    // `update_crl_metadata`. Because a certificate-contract revocation mirrors
+    // into the CRL atomically, those revocations also revert while the CRL is
+    // paused, so the two ledgers never diverge. `set_admin` and the read-only
+    // views stay available.
+
+    /// Engage the circuit breaker. `caller` must be the CRL issuer or the
+    /// configured admin and must authorize the call. Idempotent.
+    pub fn pause(env: Env, caller: Address) {
+        Self::require_issuer_or_admin(&env, &caller);
+        Self::set_instance(&env, &DataKey::Paused, &true);
+        crate::ContractPausedEvent { admin: caller }.publish(&env);
+    }
+
+    /// Release the circuit breaker. Same authorization as [`Self::pause`].
+    pub fn unpause(env: Env, caller: Address) {
+        Self::require_issuer_or_admin(&env, &caller);
+        Self::set_instance(&env, &DataKey::Paused, &false);
+        crate::ContractUnpausedEvent { admin: caller }.publish(&env);
+    }
+
+    /// Whether the circuit breaker is engaged.
+    pub fn is_paused(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false)
+    }
+
+    fn assert_not_paused(env: &Env) {
+        if Self::is_paused(env.clone()) {
+            panic!("CRL is paused");
+        }
+    }
+
+    fn require_issuer_or_admin(env: &Env, caller: &Address) {
+        let is_issuer = *caller == Self::get_issuer(env);
+        let is_admin = Self::get_admin(env)
+            .map(|admin| admin == *caller)
+            .unwrap_or(false);
+        if !is_issuer && !is_admin {
+            panic!("Only issuer or admin can pause the CRL");
+        }
+        caller.require_auth();
     }
 
     fn get_issuer(env: &Env) -> Address {

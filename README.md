@@ -68,90 +68,45 @@ PDF Export: Download certificates as PDF documents
 🏗️ Project Structure
 
 stellarcert/
-├── frontend/ # React Application
-│ ├── public/
+├── backend/ # NestJS API
 │ ├── src/
-│ │ ├── components/ # Reusable components
-│ │ │ ├── Certificate/
-│ │ │ ├── Dashboard/
-│ │ │ ├── Issuer/
-│ │ │ └── Shared/
-│ │ ├── contexts/ # React contexts (Auth, Stellar)
-│ │ ├── hooks/ # Custom React hooks
-│ │ ├── pages/ # Page components
-│ │ │ ├── Home/
-│ │ │ ├── Verify/
-│ │ │ ├── Issue/
-│ │ │ ├── Dashboard/
-│ │ │ └── Admin/
-│ │ ├── services/ # API and Stellar services
-│ │ ├── utils/ # Helper functions
-│ │ ├── types/ # TypeScript definitions
-│ │ └── styles/ # CSS/SCSS files
-│ ├── package.json
-│ └── vite.config.ts # or webpack.config.js
-│
-├── backend/ # NestJS Application
-│ ├── src/
-│ │ ├── modules/
-│ │ │ ├── auth/ # Authentication
-│ │ │ ├── certificate/# Certificate management
-│ │ │ ├── issuer/ # Issuer management
-│ │ │ ├── stellar/ # Stellar integration
-│ │ │ └── user/ # User management
 │ │ ├── common/
-│ │ │ ├── guards/ # Auth guards
-│ │ │ ├── filters/ # Exception filters
-│ │ │ ├── interceptors/# Interceptors
-│ │ │ └── decorators/ # Custom decorators
-│ │ ├── config/ # Configuration files
-│ │ ├── contracts/ # Smart contract ABIs (if using Soroban)
-│ │ ├── database/ # Database models and migrations
-│ │ │ ├── entities/
-│ │ │ ├── migrations/
-│ │ │ └── repositories/
-│ │ └── utils/ # Utility functions
-│ ├── test/ # Test files
-│ ├── package.json
-│ ├── nest-cli.json
-│ └── tsconfig.json
-│
-├── stellar-contracts/ # Stellar Soroban Smart Contracts
+│ │ ├── config/
+│ │ ├── database/
+│ │ ├── modules/
+│ │ └── utils/
+│ ├── test/
+│ ├── Dockerfile
+│ └── package.json
+├── docs/
+│ ├── security/
+│ └── Contributing.md
+├── frontend/ # React application
+│ ├── e2e/
+│ ├── scripts/
 │ ├── src/
-│ │ ├── lib.rs # Main certificate contract
-│ │ ├── multisig.rs # Multi-signature operations
-│ │ ├── crl.rs # Certificate revocation lists
-│ │ ├── types.rs # Shared types and data structures
-│ │ └── admin_multisig.rs # Admin multisig functionality
-│ ├── tests/ # Contract tests
-│ └── Cargo.toml
-│
-├── shared/ # Shared code between frontend/backend
-│ ├── types/ # Shared TypeScript types
-│ ├── constants/ # Shared constants
-│ └── utils/ # Shared utilities
-│
-├── docker/ # Docker configuration
-│ ├── Dockerfile.frontend
-│ ├── Dockerfile.backend
-│ └── docker-compose.yml
-│
-├── docs/ # Documentation
-│ ├── api/ # API documentation
-│ ├── stellar/ # Stellar integration docs
-│ └── deployment/ # Deployment guides
-│
-├── scripts/ # Utility scripts
-│ ├── setup-stellar.js
-│ ├── deploy-contracts.js
-│ └── seed-database.js
-│
-├── .env.example # Environment variables template
-├── .gitignore
-├── package.json # Root package.json (workspace)
-├── README.md # This file
-├── LICENSE
-└── docker-compose.yml # Full stack docker compose
+│ │ ├── api/
+│ │ ├── components/
+│ │ ├── context/
+│ │ ├── hooks/
+│ │ ├── pages/
+│ │ └── utils/
+│ ├── Dockerfile
+│ └── package.json
+├── load-test/
+├── monitoring/
+│ └── grafana/
+├── nginx/
+├── stellar-contracts/ # Stellar Soroban smart contracts
+│ ├── src/
+│ ├── Cargo.toml
+│ └── build-contracts.sh
+├── .env.example
+├── .env.soroban.example
+├── deploy-contracts.sh
+├── docker-compose.yml
+├── docker-compose.dev.yml
+└── package.json
 
 📋 Prerequisites
 Required Software

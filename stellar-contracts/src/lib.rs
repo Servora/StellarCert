@@ -53,8 +53,8 @@ pub use multisig::MultisigCertificateContract;
 mod crl;
 // Explicit re-exports replace `pub use crl::*`
 pub use crl::{
-    CRLContract, CRLContractClient, CRLInfo, CRLRevocationAddedEvent, RevocationInfo,
-    RevocationReason,
+    CRLContract, CRLContractClient, CRLInfo, CRLRevocationAddedEvent, CRLRevocationRemovedEvent,
+    RevocationInfo, RevocationReason,
 };
 
 pub mod persistent;

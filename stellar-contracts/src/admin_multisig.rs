@@ -230,6 +230,7 @@ impl AdminMultisigContract {
         if env.storage().persistent().has(&proposal_key) {
             panic!("Proposal already exists");
         }
+        Self::validate_action(&action);
 
         let created_ledger = env.ledger().sequence();
         let expires_at_ledger = created_ledger.saturating_add(config.proposal_window);
@@ -706,6 +707,21 @@ impl AdminMultisigContract {
             ))
             .unwrap_or(Vec::new(env))
     }
+
+    fn validate_action(action: &AdminAction) {
+        match action {
+            AdminAction::UpdateConfig(threshold, signers, proposal_window) => {
+                Self::validate_config(signers, *threshold, *proposal_window);
+            }
+            AdminAction::Other(_) => {
+                panic!("Unsupported action type");
+            }
+            AdminAction::UpgradeContract(_)
+            | AdminAction::RemoveIssuer(_)
+            | AdminAction::ReAddIssuer(_) => {}
+        }
+    }
+
 
     fn require_signer(signers: &Vec<Address>, signer: &Address) {
         if !signers.contains(signer) {

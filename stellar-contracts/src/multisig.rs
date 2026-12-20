@@ -157,7 +157,8 @@ impl MultisigCertificateContract {
             config.max_signers,
         );
 
-        Self::set_instance(&env, &DataKey::MultisigConfig(issuer), &config);
+        Self::set_instance(&env, &DataKey::MultisigConfig(issuer.clone()), &config);
+        Self::scrub_pending_request_approvals(&env, &issuer, &config.signers);
     }
 
     pub fn update_issuer_admin(env: Env, issuer: Address, new_admin: Address) {
@@ -173,12 +174,34 @@ impl MultisigCertificateContract {
         Self::set_instance(&env, &DataKey::IssuerAdmin(issuer), &new_admin);
     }
 
-    /// Get multisig configuration for an issuer
-    pub fn get_multisig_config(env: Env, issuer: Address) -> MultisigConfig {
-        env.storage()
+    /// Get multisig configuration for an issuer (#1539).
+    ///
+    /// Requires `caller` auth. Only the issuer admin, the issuer address
+    /// itself, a configured signer, or the contract admin may read the
+    /// full signer list and threshold.
+    pub fn get_multisig_config(env: Env, issuer: Address, caller: Address) -> MultisigConfig {
+        caller.require_auth();
+
+        let config: MultisigConfig = env
+            .storage()
             .instance()
-            .get(&DataKey::MultisigConfig(issuer))
-            .expect("Multisig config not found")
+            .get(&DataKey::MultisigConfig(issuer.clone()))
+            .expect("Multisig config not found");
+
+        let admin: Option<Address> = env.storage().instance().get(&DataKey::Admin);
+        let issuer_admin: Option<Address> =
+            env.storage().instance().get(&DataKey::IssuerAdmin(issuer.clone()));
+
+        let is_authorized = caller == issuer
+            || admin.is_some_and(|a| a == caller)
+            || issuer_admin.is_some_and(|a| a == caller)
+            || config.signers.contains(&caller);
+
+        if !is_authorized {
+            panic!("Not authorized to view this multisig config");
+        }
+
+        config
     }
 
     /// Propose a certificate for multisig approval
@@ -298,8 +321,14 @@ impl MultisigCertificateContract {
         // Add approval
         request.approvals.push_back(approver);
 
-        // Check if threshold is reached
-        if request.approvals.len() >= config.threshold {
+        // Only current signers count toward the threshold (#1536).
+        let mut valid = 0u32;
+        for a in request.approvals.iter() {
+            if config.signers.contains(&a) {
+                valid += 1;
+            }
+        }
+        if valid >= config.threshold {
             request.status = RequestStatus::Approved;
         }
 
@@ -545,6 +574,34 @@ impl MultisigCertificateContract {
             Self::get_request_ids(&env, DataKey::SignerRequestIds(signer)),
             pagination,
         )
+    }
+
+
+    fn scrub_pending_request_approvals(
+        env: &Env,
+        issuer: &Address,
+        current_signers: &Vec<Address>,
+    ) {
+        let request_ids = Self::get_request_ids(env, DataKey::IssuerRequestIds(issuer.clone()));
+        for request_id in request_ids.iter() {
+            let key = DataKey::PendingRequest(request_id.clone());
+            let Some(mut request) = env.storage().instance().get::<_, PendingRequest>(&key) else {
+                continue;
+            };
+            if request.status != RequestStatus::Pending {
+                continue;
+            }
+            let mut kept = Vec::<Address>::new(env);
+            for approver in request.approvals.iter() {
+                if current_signers.contains(&approver) {
+                    kept.push_back(approver);
+                }
+            }
+            if kept.len() != request.approvals.len() {
+                request.approvals = kept;
+                Self::set_instance(env, &key, &request);
+            }
+        }
     }
 
     fn append_request_id(env: &Env, key: DataKey, request_id: String) {

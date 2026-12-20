@@ -22,7 +22,7 @@ fn test_init_multisig_config() {
     env.mock_all_auths();
     client.init_multisig_config(&issuer, &2, &signers, &5, &admin);
 
-    let config = client.get_multisig_config(&issuer);
+    let config = client.get_multisig_config(&issuer, &issuer);
     assert_eq!(config.threshold, 2);
     assert_eq!(config.max_signers, 5);
     assert_eq!(config.signers.len(), 2);
@@ -299,7 +299,7 @@ fn test_update_multisig_config() {
     let new_signers = vec![&env, signer1.clone(), signer2.clone()];
     client.update_multisig_config(&issuer, &Some(2), &Some(new_signers), &Some(10));
 
-    let config = client.get_multisig_config(&issuer);
+    let config = client.get_multisig_config(&issuer, &issuer);
     assert_eq!(config.threshold, 2);
     assert_eq!(config.max_signers, 10);
     assert_eq!(config.signers.len(), 2);

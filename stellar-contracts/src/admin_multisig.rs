@@ -301,7 +301,12 @@ impl AdminMultisigContract {
         }
 
         proposal.approvals.push_back(approver.clone());
-        let approval_count = proposal.approvals.len();
+        let mut approval_count = 0u32;
+        for a in proposal.approvals.iter() {
+            if config.signers.contains(&a) {
+                approval_count += 1;
+            }
+        }
 
         ProposalApprovedEvent {
             proposal_id: proposal_id.clone(),
@@ -666,6 +671,9 @@ impl AdminMultisigContract {
                         proposal_window: *proposal_window,
                     },
                 );
+                // Invalidate approvals from removed signers on other Pending
+                // proposals so a threshold drop cannot promote stale votes (#1537).
+                Self::scrub_pending_proposal_approvals(&env, signers);
             }
             AdminAction::Other(_) => {
                 panic!("Unsupported action type");
@@ -726,6 +734,41 @@ impl AdminMultisigContract {
     fn require_signer(signers: &Vec<Address>, signer: &Address) {
         if !signers.contains(signer) {
             panic!("Not an authorized admin signer");
+        }
+    }
+
+
+    fn scrub_pending_proposal_approvals(env: &Env, current_signers: &Vec<Address>) {
+        // Walk every current signer's proposal index (union of old+new after
+        // config change still covers proposals they were listed on).
+        for signer in current_signers.iter() {
+            let ids = Self::get_proposal_ids(
+                env,
+                AdminMultisigDataKey::SignerProposalIds(signer.clone()),
+            );
+            for proposal_id in ids.iter() {
+                let key = AdminMultisigDataKey::AdminProposal(proposal_id.clone());
+                let Some(mut proposal) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, AdminProposal>(&key)
+                else {
+                    continue;
+                };
+                if proposal.status != AdminProposalStatus::Pending {
+                    continue;
+                }
+                let mut kept = Vec::<Address>::new(env);
+                for a in proposal.approvals.iter() {
+                    if current_signers.contains(&a) {
+                        kept.push_back(a);
+                    }
+                }
+                if kept.len() != proposal.approvals.len() {
+                    proposal.approvals = kept;
+                    Self::set_persistent(env, &key, &proposal);
+                }
+            }
         }
     }
 

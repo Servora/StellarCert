@@ -1662,6 +1662,27 @@ export const auditApi = {
     const query = searchParams.toString();
     return `${API_URL}/audit/export${query ? `?${query}` : ""}`;
   },
+  /**
+   * Downloads the audit log CSV. Goes through `apiClientRaw` so an expired
+   * access token gets the same silent refresh-and-retry as every other request.
+   */
+  exportCsv: async (
+    params?: Record<string, string | number | boolean | undefined>,
+  ): Promise<Blob> => {
+    const response = await apiClientRaw(auditApi.exportCsvUrl(params));
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({
+        message: response.statusText || "Failed to export audit logs",
+        statusCode: response.status,
+      }));
+      throw new ApiError(
+        errorData.message,
+        errorData.statusCode ?? response.status,
+        errorData.error,
+      );
+    }
+    return response.blob();
+  },
 };
 
 // ─── Account security / sessions (#1184) ─────────────────────────────────────

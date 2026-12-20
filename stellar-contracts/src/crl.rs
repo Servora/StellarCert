@@ -39,6 +39,7 @@ pub struct RevocationInfo {
     pub issuer: Address,
     pub revocation_date: u64,
     pub revoked_by: Address,
+    pub serial_number: Option<String>,
 }
 
 #[contracttype]
@@ -95,6 +96,22 @@ pub struct CRLRevocationAddedEvent {
     pub reason: u32,
     pub revoked_by: Address,
     pub revocation_date: u64,
+    pub revoked_count: u32,
+    pub crl_number: u64,
+    pub merkle_root: String,
+    pub this_update: u64,
+    pub next_update: u64,
+}
+
+/// Emitted when an authorized issuer or admin removes a revocation entry via
+/// [`CRLContract::unrevoke_certificate`].
+#[contractevent(topics = ["crl", "unrevoked"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CRLRevocationRemovedEvent {
+    #[topic]
+    pub certificate_id: String,
+    pub removed_by: Address,
+    pub removed_at: u64,
     pub revoked_count: u32,
     pub crl_number: u64,
     pub merkle_root: String,
@@ -255,7 +272,7 @@ impl CRLContract {
         revoked_by: &Address,
         certificate_id: &String,
         reason: RevocationReason,
-        _serial_number: Option<String>,
+        serial_number: Option<String>,
     ) {
         let issuer = Self::get_issuer(env);
 
@@ -271,6 +288,7 @@ impl CRLContract {
             issuer: issuer.clone(),
             revocation_date: env.ledger().timestamp(),
             revoked_by: revoked_by.clone(),
+            serial_number,
         };
 
         Self::set_persistent(env, &revocation_key, &revocation_info);
@@ -307,6 +325,89 @@ impl CRLContract {
             next_update: crl_info.next_update,
         }
         .publish(env);
+    }
+
+    /// Remove a revocation entry, restoring the certificate to valid status.
+    ///
+    /// Only the configured issuer or the CRL admin may unrevoke a certificate.
+    /// The entry is removed from the revocation map and the indexed list, the
+    /// Merkle root is rebuilt from the remaining entries, and the CRL head is
+    /// refreshed so readers and indexers observe the change atomically.
+    pub fn unrevoke_certificate(env: Env, authorizer: Address, certificate_id: String) {
+        let issuer = Self::get_issuer(&env);
+        let mut authorized = authorizer == issuer;
+        if !authorized {
+            if let Some(admin) = Self::get_admin(&env) {
+                if authorizer == admin {
+                    authorized = true;
+                }
+            }
+        }
+        if !authorized {
+            panic!("Only issuer or admin can unrevoke");
+        }
+        authorizer.require_auth();
+
+        let revocation_key = DataKey::Revocation(certificate_id.clone());
+        if !env.storage().persistent().has(&revocation_key) {
+            panic!("Certificate is not revoked");
+        }
+
+        let mut crl_info = Self::get_crl_info_internal(&env);
+        let total = crl_info.revoked_count;
+        if total == 0 {
+            panic!("Certificate is not revoked");
+        }
+
+        let mut position: Option<u32> = None;
+        let mut index = 0u32;
+        while index < total {
+            let indexed_id: String = env
+                .storage()
+                .persistent()
+                .get(&DataKey::RevokedCertificate(index))
+                .expect("Revoked certificate index not found");
+            if indexed_id == certificate_id {
+                position = Some(index);
+                break;
+            }
+            index += 1;
+        }
+        let position = position.expect("Revocation index entry not found");
+
+        env.storage().persistent().remove(&revocation_key);
+
+        // Compact the direct-index list so pagination and counts stay contiguous.
+        let mut cursor = position;
+        while cursor + 1 < total {
+            let next_id: String = env
+                .storage()
+                .persistent()
+                .get(&DataKey::RevokedCertificate(cursor + 1))
+                .expect("Revoked certificate index not found");
+            Self::set_persistent(&env, &DataKey::RevokedCertificate(cursor), &next_id);
+            cursor += 1;
+        }
+        env.storage()
+            .persistent()
+            .remove(&DataKey::RevokedCertificate(total - 1));
+
+        crl_info.revoked_count = total - 1;
+        crl_info.merkle_root = Self::rebuild_merkle_root(&env, crl_info.revoked_count);
+        Self::refresh_crl_info(&env, &mut crl_info);
+        Self::set_persistent(&env, &DataKey::Info, &crl_info);
+
+        CRLRevocationRemovedEvent {
+            certificate_id,
+            removed_by: authorizer,
+            removed_at: crl_info.this_update,
+            revoked_count: crl_info.revoked_count,
+            crl_number: crl_info.crl_number,
+            merkle_root: crl_info.merkle_root.clone(),
+            this_update: crl_info.this_update,
+            next_update: crl_info.next_update,
+        }
+        .publish(&env);
     }
 
     pub fn is_revoked(env: Env, certificate_id: String) -> bool {
@@ -510,6 +611,27 @@ impl CRLContract {
     fn empty_merkle_root(env: &Env) -> String {
         let empty_hash: BytesN<32> = env.crypto().sha256(&Bytes::new(env)).into();
         Self::hash_to_hex(env, &empty_hash)
+    }
+
+    fn rebuild_merkle_root(env: &Env, count: u32) -> String {
+        let frontier = Vec::<Option<BytesN<32>>>::new(env);
+        Self::set_persistent(env, &DataKey::MerkleFrontier, &frontier);
+        if count == 0 {
+            return Self::empty_merkle_root(env);
+        }
+
+        let mut root = Self::empty_merkle_root(env);
+        let mut index = 0u32;
+        while index < count {
+            let certificate_id: String = env
+                .storage()
+                .persistent()
+                .get(&DataKey::RevokedCertificate(index))
+                .expect("Revoked certificate index not found");
+            root = Self::append_merkle_leaf(env, &certificate_id);
+            index += 1;
+        }
+        root
     }
 
     fn append_merkle_leaf(env: &Env, id: &String) -> String {

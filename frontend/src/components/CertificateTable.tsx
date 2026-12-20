@@ -105,7 +105,7 @@ const CertificateTable = ({ onError, onSuccess }: CertificateTableProps) => {
   // very first load when there is no data yet (#1338).
   const refetchingList = certificatesQuery.isFetching && !loading;
   const total = certificatesQuery.data?.total ?? 0;
-  const totalPages = certificatesQuery.data?.totalPages ?? 0;
+  const totalPages = Math.max(1, certificatesQuery.data?.totalPages ?? 0);
 
   // Drives the "export all filtered" count and the table's own empty state.
   const filteredCount = total;

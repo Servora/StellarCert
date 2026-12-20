@@ -17,6 +17,9 @@ pub enum AdminAction {
     ReAddIssuer(Address),
     UpdateConfig(u32, Vec<Address>, u32),
     Other(String),
+    /// Release the circuit breaker (#1551). Any single signer can pause the
+    /// contract, but resuming needs a threshold-approved proposal.
+    Unpause,
 }
 
 #[contracttype]
@@ -38,10 +41,12 @@ pub enum AdminProposalStatus {
     Executed,
     /// The proposal window closed before the threshold was reached.
     Expired,
-    /// Rejected without executing. Reserved for a proposal that is voted down
-    /// (no rejection entry point exists yet); a proposer cancellation is
-    /// recorded as `Cancelled` instead so the two are distinguishable in audit
-    /// logs and in the event stream.
+    /// Voted down via `reject_action` (#1550): enough signers rejected it
+    /// that the approval threshold can no longer be reached. Terminal; the
+    /// action never executed. A proposer cancellation is recorded as
+    /// `Cancelled` instead, and a proposal that simply ran out of time as
+    /// `Expired`, so the three are distinguishable in audit logs and in the
+    /// event stream.
     Rejected,
     /// Withdrawn by its proposer via `cancel_proposal`. Terminal, like
     /// `Rejected`, but deliberately a distinct status so a cancellation is
@@ -102,6 +107,32 @@ pub struct ProposalApprovedEvent {
 pub struct ProposalCanceledEvent {
     pub proposal_id: String,
     pub proposer: Address,
+}
+
+/// A signer voted against a proposal (#1550). `rejection_count` counts all
+/// rejections so far; `rejected` is true when this vote made the proposal
+/// `Rejected` (approval threshold no longer reachable).
+#[contractevent(topics = ["proposal", "rejected"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProposalRejectedEvent {
+    pub proposal_id: String,
+    pub rejecter: Address,
+    pub rejection_count: u32,
+    pub rejected: bool,
+}
+
+/// A signer engaged the circuit breaker (#1551).
+#[contractevent(topics = ["admin_ms", "paused"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminMultisigPausedEvent {
+    pub signer: Address,
+}
+
+/// A threshold-approved `Unpause` proposal released the circuit breaker (#1551).
+#[contractevent(topics = ["admin_ms", "unpaused"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminMultisigUnpausedEvent {
+    pub proposal_id: String,
 }
 
 #[contractevent(topics = ["proposal", "executed"], data_format = "single-value")]
@@ -190,6 +221,7 @@ impl AdminMultisigContract {
         action: AdminAction,
     ) -> AdminProposal {
         proposer.require_auth();
+        Self::assert_action_allowed(&env, &action);
 
         let config = Self::get_config(env.clone());
         Self::require_signer(&config.signers, &proposer);
@@ -246,6 +278,7 @@ impl AdminMultisigContract {
         if proposal.status != AdminProposalStatus::Pending {
             panic!("Proposal is not pending");
         }
+        Self::assert_action_allowed(&env, &proposal.action);
 
         let current_ledger = env.ledger().sequence();
         if current_ledger > proposal.expires_at_ledger {
@@ -260,6 +293,10 @@ impl AdminMultisigContract {
 
         if proposal.approvals.contains(&approver) {
             panic!("Already approved by this signer");
+        }
+
+        if Self::get_rejections(&env, &proposal_id).contains(&approver) {
+            panic!("Signer already rejected this proposal");
         }
 
         proposal.approvals.push_back(approver.clone());
@@ -286,6 +323,118 @@ impl AdminMultisigContract {
         }
 
         status
+    }
+
+    /// Vote against a pending proposal (#1550).
+    ///
+    /// Any signer other than the proposer may reject (the proposer withdraws
+    /// with [`Self::cancel_proposal`] instead), once, and only if they have not
+    /// approved it. The rejection is recorded and, as soon as the remaining
+    /// possible approvals can no longer reach the threshold, the proposal
+    /// becomes [`AdminProposalStatus::Rejected`]: eligible approvers are the
+    /// signers other than the proposer, minus those who rejected. Returns the
+    /// proposal's status after the vote (`Pending`, `Rejected` or `Expired`).
+    pub fn reject_action(env: Env, proposal_id: String, rejecter: Address) -> AdminProposalStatus {
+        rejecter.require_auth();
+
+        let config = Self::get_config(env.clone());
+        Self::require_signer(&config.signers, &rejecter);
+
+        let proposal_key = AdminMultisigDataKey::AdminProposal(proposal_id.clone());
+        let mut proposal: AdminProposal = env
+            .storage()
+            .persistent()
+            .get(&proposal_key)
+            .expect("Proposal not found");
+
+        if proposal.status != AdminProposalStatus::Pending {
+            panic!("Proposal is not pending");
+        }
+
+        if env.ledger().sequence() > proposal.expires_at_ledger {
+            proposal.status = AdminProposalStatus::Expired;
+            Self::set_persistent(&env, &proposal_key, &proposal);
+            return AdminProposalStatus::Expired;
+        }
+
+        if proposal.proposer == rejecter {
+            panic!("Proposer cannot reject their own action; cancel it instead");
+        }
+        if proposal.approvals.contains(&rejecter) {
+            panic!("Signer already approved this proposal");
+        }
+
+        let mut rejections = Self::get_rejections(&env, &proposal_id);
+        if rejections.contains(&rejecter) {
+            panic!("Already rejected by this signer");
+        }
+        rejections.push_back(rejecter.clone());
+        Self::set_persistent(
+            &env,
+            &AdminMultisigDataKey::ProposalRejections(proposal_id.clone()),
+            &rejections,
+        );
+
+        // Signers (other than the proposer) who have not rejected can still
+        // approve; if even all of them together cannot reach the threshold,
+        // the proposal is voted down.
+        let eligible = config
+            .signers
+            .iter()
+            .filter(|s| *s != proposal.proposer && !rejections.contains(s))
+            .count() as u32;
+        let rejected = eligible < config.threshold;
+        if rejected {
+            proposal.status = AdminProposalStatus::Rejected;
+            Self::set_persistent(&env, &proposal_key, &proposal);
+        }
+
+        ProposalRejectedEvent {
+            proposal_id,
+            rejecter,
+            rejection_count: rejections.len(),
+            rejected,
+        }
+        .publish(&env);
+
+        proposal.status
+    }
+
+    /// Signers who rejected `proposal_id` (#1550). Signer-only, like
+    /// [`Self::get_proposal`].
+    pub fn get_proposal_rejections(env: Env, proposal_id: String, caller: Address) -> Vec<Address> {
+        caller.require_auth();
+        let config = Self::get_config(env.clone());
+        Self::require_signer(&config.signers, &caller);
+        Self::get_rejections(&env, &proposal_id)
+    }
+
+    // --- Circuit breaker (#1551) ---
+    //
+    // Any single signer can engage the breaker, so one honest signer can halt
+    // governance the moment a signer key is suspected compromised. Releasing
+    // it needs a threshold-approved `AdminAction::Unpause` proposal, so a
+    // compromised key can never lift it alone. While paused, only `Unpause`
+    // proposals can be created and approved; every other proposal, and
+    // `set_admin_certificate_contract` / `initialize_certificate_contract`,
+    // panic with "Contract is paused". Rejecting and cancelling proposals and
+    // all reads stay available.
+
+    /// Engage the circuit breaker. Any signer. Idempotent.
+    pub fn pause(env: Env, signer: Address) {
+        signer.require_auth();
+        let config = Self::get_config(env.clone());
+        Self::require_signer(&config.signers, &signer);
+        Self::set_instance(&env, &AdminMultisigDataKey::Paused, &true);
+        AdminMultisigPausedEvent { signer }.publish(&env);
+    }
+
+    /// Whether the circuit breaker is engaged.
+    pub fn is_paused(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&AdminMultisigDataKey::Paused)
+            .unwrap_or(false)
     }
 
     /// Withdraws a pending proposal. Only the original proposer can cancel.
@@ -404,6 +553,7 @@ impl AdminMultisigContract {
         certificate_contract: Address,
     ) {
         signer.require_auth();
+        Self::assert_not_paused(&env);
 
         let config = Self::get_config(env.clone());
         Self::require_signer(&config.signers, &signer);
@@ -418,6 +568,7 @@ impl AdminMultisigContract {
     /// Initialize the configured certificate contract with this contract as admin.
     pub fn initialize_certificate_contract(env: Env, signer: Address) {
         signer.require_auth();
+        Self::assert_not_paused(&env);
 
         let config = Self::get_config(env.clone());
         Self::require_signer(&config.signers, &signer);
@@ -518,6 +669,13 @@ impl AdminMultisigContract {
             AdminAction::Other(_) => {
                 panic!("Unsupported action type");
             }
+            AdminAction::Unpause => {
+                Self::set_instance(&env, &AdminMultisigDataKey::Paused, &false);
+                AdminMultisigUnpausedEvent {
+                    proposal_id: proposal_id.clone(),
+                }
+                .publish(&env);
+            }
         }
 
         proposal.status = AdminProposalStatus::Executed;
@@ -525,6 +683,28 @@ impl AdminMultisigContract {
         ProposalExecutedEvent { proposal_id }.publish(&env);
 
         AdminProposalStatus::Executed
+    }
+
+    fn assert_not_paused(env: &Env) {
+        if Self::is_paused(env.clone()) {
+            panic!("Contract is paused");
+        }
+    }
+
+    /// While paused, only `Unpause` proposals may be created or approved.
+    fn assert_action_allowed(env: &Env, action: &AdminAction) {
+        if *action != AdminAction::Unpause {
+            Self::assert_not_paused(env);
+        }
+    }
+
+    fn get_rejections(env: &Env, proposal_id: &String) -> Vec<Address> {
+        env.storage()
+            .persistent()
+            .get(&AdminMultisigDataKey::ProposalRejections(
+                proposal_id.clone(),
+            ))
+            .unwrap_or(Vec::new(env))
     }
 
     fn require_signer(signers: &Vec<Address>, signer: &Address) {
@@ -629,6 +809,10 @@ pub enum AdminMultisigDataKey {
     CertificateContractId,
     RemovedIssuer(Address),
     SignerProposalIds(Address),
+    /// Signers who voted against a proposal (#1550).
+    ProposalRejections(String),
+    /// Circuit-breaker flag (#1551), kept in instance storage.
+    Paused,
 }
 
 #[cfg(test)]

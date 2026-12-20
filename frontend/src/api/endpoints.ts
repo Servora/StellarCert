@@ -542,7 +542,7 @@ export const findCertBySerialNumber = async (
 
   try {
     return await apiClient<Certificate | null>(
-      `/certificates/serial/${serialNumber}`,
+      `/certificates/serial/${encodeURIComponent(serialNumber)}`,
     );
   } catch (error) {
     return handleError(error, "findCertBySerialNumber");

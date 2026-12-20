@@ -82,4 +82,19 @@ describe('frontend api endpoints', () => {
       '/certificates/verify/serial%20%2F%3F%23',
     );
   });
+
+  it('encodes reserved characters in findCertBySerialNumber', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 'cert-1' }),
+    });
+    global.fetch = fetchMock as unknown as typeof global.fetch;
+
+    await endpoints.findCertBySerialNumber('serial /?#');
+
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      '/certificates/serial/serial%20%2F%3F%23',
+    );
+  });
 });

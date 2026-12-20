@@ -274,3 +274,14 @@ Each service has built-in health checks:
 - **Frontend**: Checks if the web server is responding
 
 Services will only start after their dependencies are healthy.
+
+## Published Frontend Images
+
+Vite bakes `VITE_API_URL` into the frontend bundle at build time, so setting it when the container starts has no effect.
+
+- **Maintainers**: set the `VITE_API_URL` GitHub Actions variable before a release. Without it, the published image uses `http://localhost:3000/api/v1`.
+- **Self-hosters**: build your own image with your API URL:
+
+```bash
+docker compose --profile production build --build-arg VITE_API_URL=https://your-domain.example/api/v1 frontend-prod
+```

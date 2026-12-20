@@ -9,6 +9,7 @@ import {
   Address,
   Account,
   scValToNative,
+  authorizeEntry,
 } from '@stellar/stellar-sdk';
 import { StellarService } from '../stellar/services/stellar.service';
 import { LoggingService } from '../../common/logging/logging.service';
@@ -619,28 +620,79 @@ export class MultisigService {
   }
 
   /**
-   * Get multisig configuration for an issuer
+   * Get multisig configuration for an issuer.
+   *
+   * The contract's `get_multisig_config` now takes an explicit `caller` and
+   * requires that caller's Soroban auth (it must be the issuer or the admin),
+   * so a dummy unsigned source account is no longer sufficient to simulate
+   * this read: we have to simulate once to discover the required auth entry,
+   * sign it with the caller's keypair, then re-simulate with that entry
+   * attached.
    */
-  async getMultisigConfig(issuer: string): Promise<MultisigConfig> {
+  async getMultisigConfig(
+    issuer: string,
+    callerPublicKey: string,
+  ): Promise<MultisigConfig> {
     try {
       const contract = new Contract(this.contractId);
+      const callerKeyPair =
+        this.stellarService.getKeypairFromPublicKey(callerPublicKey);
 
       // Convert parameters to ScVal
       const issuerScVal = new Address(issuer).toScVal();
+      const callerScVal = new Address(callerPublicKey).toScVal();
 
       const dummyAccount = new Account(
         'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF',
         '0',
       );
-      const transaction = new TransactionBuilder(dummyAccount, {
+      let transaction = new TransactionBuilder(dummyAccount, {
         fee: '0',
         networkPassphrase: this.networkPassphrase,
       })
-        .addOperation(contract.call('get_multisig_config', issuerScVal))
+        .addOperation(
+          contract.call('get_multisig_config', issuerScVal, callerScVal),
+        )
         .setTimeout(0)
         .build();
 
-      const response = await this.server.simulateTransaction(transaction);
+      let response = await this.server.simulateTransaction(transaction);
+
+      if (
+        rpc.Api.isSimulationSuccess(response) &&
+        response.result &&
+        response.result.auth.length > 0
+      ) {
+        const latestLedger = await this.server.getLatestLedger();
+        const validUntilLedgerSeq = latestLedger.sequence + 100;
+        const signedAuthEntries = await Promise.all(
+          response.result.auth.map((entry) =>
+            authorizeEntry(
+              entry,
+              callerKeyPair,
+              validUntilLedgerSeq,
+              this.networkPassphrase,
+            ),
+          ),
+        );
+
+        const operation = contract.call(
+          'get_multisig_config',
+          issuerScVal,
+          callerScVal,
+        );
+        operation.body().invokeHostFunctionOp().auth(signedAuthEntries);
+
+        transaction = new TransactionBuilder(dummyAccount, {
+          fee: '0',
+          networkPassphrase: this.networkPassphrase,
+        })
+          .addOperation(operation)
+          .setTimeout(0)
+          .build();
+
+        response = await this.server.simulateTransaction(transaction);
+      }
 
       if (rpc.Api.isSimulationSuccess(response)) {
         if (response.result) {

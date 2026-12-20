@@ -634,8 +634,6 @@ export default function QRScannerModal({
       <style
         dangerouslySetInnerHTML={{
           __html: `
-        @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&display=swap');
-
         @keyframes fadeIn {
           from { opacity: 0; }
           to { opacity: 1; }

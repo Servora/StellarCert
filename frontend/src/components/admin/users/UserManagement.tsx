@@ -129,7 +129,12 @@ const UserManagement: React.FC = () => {
                       </select>
                     </td>
                     <td className="px-6 py-4">
-                      <button onClick={() => handleToggleStatus(user.id, !!user.isActive)}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!!user.isActive}
+                        aria-label={`${user.isActive ? 'Deactivate' : 'Activate'} ${displayName(user)}`}
+                        onClick={() => handleToggleStatus(user.id, !!user.isActive)}
                         className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${user.isActive ? 'bg-green-500' : 'bg-gray-300'}`}>
                         <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform ${user.isActive ? 'translate-x-6' : 'translate-x-1'}`} />
                       </button>

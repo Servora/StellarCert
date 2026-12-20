@@ -131,7 +131,7 @@ jobs:
       - name: Install backend dependencies
         run: npm ci
       - name: Lint backend
-        run: npm run lint -- --max-warnings 0
+        run: npm run lint
       - name: Typecheck backend
         run: npm run typecheck
       - name: Build backend

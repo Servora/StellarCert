@@ -81,7 +81,6 @@ services:
       NODE_ENV: production
       PORT: 3000
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
-      TRUST_PROXY: ${TRUST_PROXY:-}
       DB_TYPE: postgres
       DB_HOST: postgres
       DB_PORT: 5432

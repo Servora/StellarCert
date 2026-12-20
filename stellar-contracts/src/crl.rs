@@ -102,6 +102,16 @@ pub struct CRLRevocationAddedEvent {
     pub next_update: u64,
 }
 
+/// Published when the CRL is re-bound to a different certificate contract
+/// (#1552): topics `("crl", "cert_ctr")`, payload is the old and new address.
+#[contractevent(topics = ["crl", "cert_ctr"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CRLCertContractUpdatedEvent {
+    pub old_contract: Address,
+    pub new_contract: Address,
+    pub updated_by: Address,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DataKey {
@@ -475,6 +485,48 @@ impl CRLContract {
 
         Self::refresh_crl_info(&env, &mut crl_info);
         Self::set_persistent(&env, &DataKey::Info, &crl_info);
+    }
+
+    /// Re-bind the CRL to a redeployed certificate contract (#1552).
+    ///
+    /// `initialize` stores the certificate contract once; this is the only way
+    /// to point the CRL at a new instance afterwards. The CRL issuer must
+    /// authorize the change. Every entry point that reads the binding
+    /// (`revoke_certificate`, `revoke_certificate_mirrored`,
+    /// `is_revocation_confirmed`) uses the new address from the next call on,
+    /// so the previous certificate contract can no longer mirror revocations.
+    ///
+    /// Revocations already recorded stay in the CRL. `is_revocation_confirmed`
+    /// verifies them against the new contract, so it only confirms
+    /// certificates that were migrated to it.
+    pub fn set_cert_contract(env: Env, certificate_contract: Address) {
+        let issuer = Self::get_issuer(&env);
+        issuer.require_auth();
+
+        let current = Self::get_cert_contract(env.clone());
+        if current == certificate_contract {
+            panic!("Certificate contract unchanged");
+        }
+        if certificate_contract == env.current_contract_address() {
+            panic!("CRL cannot be bound to itself");
+        }
+
+        Self::set_persistent(&env, &DataKey::CertContract, &certificate_contract);
+
+        CRLCertContractUpdatedEvent {
+            old_contract: current,
+            new_contract: certificate_contract,
+            updated_by: issuer,
+        }
+        .publish(&env);
+    }
+
+    /// The certificate contract this CRL verifies revocations against.
+    pub fn get_cert_contract(env: Env) -> Address {
+        env.storage()
+            .persistent()
+            .get(&DataKey::CertContract)
+            .expect("CRL not initialized")
     }
 
     /// Set an admin address that can authorize revocations/unrevocations

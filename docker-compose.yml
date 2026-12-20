@@ -71,6 +71,13 @@ services:
       SOROBAN_ADMIN_SECRET: ${SOROBAN_ADMIN_SECRET:-}
       SOROBAN_RPC_URL: ${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
       ENABLE_SOROBAN_INTEGRATION: ${ENABLE_SOROBAN_INTEGRATION:-false}
+      # #1556: Express `trust proxy` (see backend/src/main.ts). Behind the
+      # production `nginx` service set TRUST_PROXY=1 in .env so req.ip is the
+      # real client (rate limiting, audit logs, verification history) instead
+      # of nginx's container IP. Left empty (= trust nothing) by default because
+      # the backend is also published directly on :3000, where trusting
+      # X-Forwarded-For would let any client spoof its IP (#1120).
+      TRUST_PROXY: ${TRUST_PROXY:-}
       NODE_ENV: production
       PORT: 3000
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
@@ -202,8 +209,12 @@ services:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:3000/api/v1}
     image: ${STELLARCERT_FRONTEND_IMAGE:-stellarcert-frontend:local}
     container_name: stellarcert_frontend_prod
-    ports:
-      - "8080:80"
+    # #1555: not published on the host. Rate limiting and the security headers
+    # (HSTS, CSP, X-Frame-Options, ...) are applied only by the `nginx` service,
+    # so a host port here would let clients bypass all of them. `expose` keeps
+    # port 80 reachable on the compose network for nginx's upstream only.
+    expose:
+      - "80"
     networks:
       - stellarcert_network
     restart: unless-stopped

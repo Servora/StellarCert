@@ -307,7 +307,7 @@ JWT_EXPIRY=24h
 # Server
 
 PORT=3000
-CORS_ORIGIN=http://localhost:5173
+ALLOWED_ORIGINS=http://localhost:5173
 Frontend (.env):
 
 env

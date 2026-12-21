@@ -72,6 +72,52 @@ describe("UserManagement pagination (#1323)", () => {
     expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
   });
 
+  it("renders and edits all six supported user roles in both role selectors", async () => {
+    const roles = [
+      UserRole.ADMIN,
+      UserRole.ISSUER,
+      UserRole.RECIPIENT,
+      UserRole.VERIFIER,
+      UserRole.AUDITOR,
+      UserRole.USER,
+    ];
+    vi.mocked(userApi.getAll).mockResolvedValue({
+      data: roles.map((role, index) => ({ ...makeUser(index + 1), role })),
+      meta: {
+        total: roles.length,
+        page: 1,
+        limit: 10,
+        totalPages: 1,
+        hasNextPage: false,
+        hasPreviousPage: false,
+      },
+    } as never);
+
+    renderWithProviders(<UserManagement />);
+    expect(await screen.findByText("user6@example.com")).toBeInTheDocument();
+
+    const roleFilter = screen.getByDisplayValue("All Roles") as HTMLSelectElement;
+    expect(Array.from(roleFilter.options).map((option) => option.value)).toEqual([
+      "all",
+      ...roles,
+    ]);
+
+    roles.forEach((role, index) => {
+      const row = screen.getByRole("row", {
+        name: new RegExp(`user${index + 1}@example\\.com`),
+      });
+      const roleSelect = within(row).getByRole("combobox") as HTMLSelectElement;
+      expect(roleSelect).toHaveValue(role);
+      expect(Array.from(roleSelect.options).map((option) => option.value)).toEqual(
+        roles,
+      );
+    });
+
+    expect(screen.getByRole("table").parentElement).toHaveClass(
+      "dark:bg-slate-900",
+    );
+  });
+
   it("moves between pages with the page controls", async () => {
     renderWithProviders(<UserManagement />);
     await screen.findByText("user1@example.com");
@@ -150,6 +196,7 @@ describe("UserManagement activity history (#1322)", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Activity History — User 2",
     });
+    expect(dialog).toHaveClass("dark:bg-slate-900");
     expect(auditApi.searchLogs).toHaveBeenCalledWith(
       expect.objectContaining({ userId: "u2", take: 20 }),
     );

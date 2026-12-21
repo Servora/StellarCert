@@ -11,7 +11,6 @@ interface IssueCertificateFormData {
   recipientName: string;
   recipientEmail: string;
   courseName: string;
-  issuerName: string;
   grade: string;
   issueDate: string;
   expiryDate: string;
@@ -29,7 +28,7 @@ const IssueCertificate = () => {
   const { user } = useAuth();
   const initialFormData: IssueCertificateFormData = {
     recipientName: '', recipientEmail: '', courseName: '',
-    issuerName: '', grade: '', issueDate: '', expiryDate: '', templateId: '',
+    grade: '', issueDate: '', expiryDate: '', templateId: '',
   };
   const [error, setError] = useState('');
   const [successId, setSuccessId] = useState<string | null>(null);
@@ -47,15 +46,7 @@ const IssueCertificate = () => {
     ? 'Failed to load templates. Please refresh the page.'
     : '';
 
-  useEffect(() => {
-    if (user) {
-      // One-time prefill of an editable field; the issuer can still change
-      // it afterwards, so it isn't state purely derived from `user`.
-      const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim();
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setFormData(prev => ({ ...prev, issuerName: fullName }));
-    }
-  }, [user]);
+  const issuerName = `${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim();
 
   // Preselect the default template once it is known, without clobbering a
   // template the issuer picked in the meantime.
@@ -70,7 +61,7 @@ const IssueCertificate = () => {
   const selectedTemplate = templates.find(t => t.id === formData.templateId);
   const previewData: CertificatePreviewData = {
     recipientName: formData.recipientName, recipientEmail: formData.recipientEmail,
-    courseName: formData.courseName, issuerName: formData.issuerName,
+    courseName: formData.courseName, issuerName,
     grade: formData.grade, issueDate: formData.issueDate,
     expiryDate: formData.expiryDate || undefined, templateName: selectedTemplate?.name,
   };
@@ -82,8 +73,8 @@ const IssueCertificate = () => {
       return 'Please enter a valid email address.';
     if (!formData.courseName.trim() || formData.courseName.trim().length < 3)
       return 'Course name must be at least 3 characters.';
-    if (!formData.issuerName.trim() || formData.issuerName.trim().length < 2)
-      return 'Issuer name must be at least 2 characters.';
+    if (issuerName.length < 2)
+      return 'Add your name to your account profile before issuing a certificate.';
     if (!formData.grade) return 'Please select a grade.';
     if (!formData.issueDate) return 'Please select an issue date.';
     const today = new Date();
@@ -119,7 +110,7 @@ const IssueCertificate = () => {
       const res = await createCertificateMutation.mutateAsync({
         title: `${formData.courseName} Certificate`,
         description: `This certificate is awarded for completing the ${formData.courseName} course`,
-        courseName: formData.courseName, issuerName: formData.issuerName,
+        courseName: formData.courseName, issuerName,
         recipientName: formData.recipientName, recipientEmail: formData.recipientEmail,
         issueDate: formData.issueDate, expiryDate: formData.expiryDate || undefined,
         issuerId: user.id, recipientId: recipient?.id || undefined,
@@ -130,7 +121,7 @@ const IssueCertificate = () => {
       if (!res) { setError('Failed to create Certificate'); return; }
       setIsPreviewOpen(false);
       setSuccessId(res.id);
-      setFormData({ ...initialFormData, issuerName: formData.issuerName, templateId: formData.templateId });
+      setFormData({ ...initialFormData, templateId: formData.templateId });
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message ?? 'Failed to issue certificate';
       setError(msg);
@@ -193,9 +184,9 @@ const IssueCertificate = () => {
           </div>
           <div>
             <label htmlFor="issuerName" className="block text-sm font-medium text-gray-700 mb-1">Issuer Name</label>
-            <input id="issuerName" type="text" value={formData.issuerName}
-              onChange={e => setFormData(prev => ({ ...prev, issuerName: e.target.value }))}
-              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500" required />
+            <input id="issuerName" type="text" value={issuerName} readOnly
+              className="w-full rounded-md border bg-gray-50 px-4 py-2 text-gray-700 focus:ring-blue-500 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200" />
+            <p className="mt-1 text-xs text-gray-500 dark:text-slate-400">Linked to your authenticated account profile.</p>
           </div>
           <div>
             <label htmlFor="courseName" className="block text-sm font-medium text-gray-700 mb-1">Course Name</label>

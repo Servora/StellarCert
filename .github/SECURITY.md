@@ -8,7 +8,7 @@ This policy covers the StellarCert repository, including:
 - **Frontend** – session handling, certificate verification UI
 - **Stellar / Soroban smart contracts** – on-chain certificate issuance, revocation, and multi-signature logic
 
-Out of scope: third-party dependencies (report those upstream), Stellar network infrastructure, and test/demo deployments that hold no real keys or certificates.
+Out of scope: third-party dependencies (report those upstream — see [Dependency audit waivers](#dependency-audit-waivers) for advisories we have already triaged), Stellar network infrastructure, and test/demo deployments that hold no real keys or certificates.
 
 ## Supported versions
 
@@ -64,6 +64,21 @@ Given that StellarCert manages Stellar secret keys, signs JWTs and webhook paylo
 - Forgery or undetected revocation of on-chain certificates
 - Authentication or authorization bypasses in the backend API
 - Supply-chain attacks against the smart contract build or deployment pipeline
+
+## Dependency audit waivers
+
+`npm run security:audit` runs `npm audit --audit-level=high` across the root, backend, and frontend packages and fails CI on any high or critical advisory. When a high-severity advisory exists only in a transitive dependency and no fixed version is published yet, blocking every PR until upstream ships a patch is not acceptable.
+
+Such advisories may be temporarily waived by adding an entry to the audit allowlist file (`.audit-ci.json` / `audit-ci` config at the repo root, consumed by the `security-audit` CI job). A waiver entry must record:
+
+- The advisory identifier (GHSA or CVE) and the affected package path
+- The reason the advisory is accepted (e.g. not reachable in our usage, no fix available upstream)
+- The date the waiver was approved and the reviewer
+- A review-by date, after which the waiver must be re-evaluated
+
+Waivers are for **acknowledged, accepted-risk** advisories only. They are not a way to silence new findings: any advisory not present in the allowlist still fails the job, and the allowlist itself is reviewed as part of the security audit process. Waivers should be removed as soon as an upstream fix is available.
+
+If you believe a waived advisory is actually exploitable in StellarCert, report it through the channels above rather than relying on the allowlist.
 
 ## Safe harbor
 

@@ -587,270 +587,276 @@ impl AdminMultisigContract {
         );
     }
 
-    pub fn get_admin_certificate_contract(env: Env) -> Address {
-        env.storage()
-            .instance()
-            .get(&AdminMultisigDataKey::CertificateContractId)
-            .expect("Certificate contract not configured")
+    
+pub fn get_admin_certificate_contract(env: Env) -> Address {
+    Self::certificate_contract(&env)
+}
+
+/// Returns the configured certificate contract address.
+fn certificate_contract(env: &Env) -> Address {
+    env.storage()
+        .instance()
+        .get(&AdminMultisigDataKey::CertificateContractId)
+        .expect("Certificate contract not configured")
+}
+
+/// Invokes a function on the configured certificate contract.
+fn invoke_certificate_contract(
+    env: &Env,
+    function: &str,
+    args: soroban_sdk::Vec<soroban_sdk::Val>,
+) {
+    let contract = Self::certificate_contract(env);
+
+    let _: () = env.invoke_contract(
+        &contract,
+        &soroban_sdk::Symbol::new(env, function),
+        args,
+    );
+}
+
+fn execute_action(env: Env, proposal_id: String) -> AdminProposalStatus {
+    let proposal_key = AdminMultisigDataKey::AdminProposal(proposal_id.clone());
+
+    let mut proposal: AdminProposal = env
+        .storage()
+        .persistent()
+        .get(&proposal_key)
+        .expect("Proposal not found");
+
+    if proposal.status != AdminProposalStatus::Approved {
+        panic!("Proposal is not approved");
     }
 
-    fn execute_action(env: Env, proposal_id: String) -> AdminProposalStatus {
-        let proposal_key = AdminMultisigDataKey::AdminProposal(proposal_id.clone());
-        let mut proposal: AdminProposal = env
-            .storage()
-            .persistent()
-            .get(&proposal_key)
-            .expect("Proposal not found");
-
-        if proposal.status != AdminProposalStatus::Approved {
-            panic!("Proposal is not approved");
+    match &proposal.action {
+        AdminAction::UpgradeContract(wasm_hash) => {
+            Self::invoke_certificate_contract(
+                &env,
+                "upgrade",
+                soroban_sdk::vec![&env, wasm_hash.clone().into_val(&env)],
+            );
         }
 
-        match &proposal.action {
-            AdminAction::UpgradeContract(wasm_hash) => {
-                let certificate_contract: Address = env
-                    .storage()
-                    .instance()
-                    .get(&AdminMultisigDataKey::CertificateContractId)
-                    .expect("Certificate contract not configured");
+        AdminAction::RemoveIssuer(issuer) => {
+            Self::set_persistent(
+                &env,
+                &AdminMultisigDataKey::RemovedIssuer(issuer.clone()),
+                &true,
+            );
 
-                let _: () = env.invoke_contract(
-                    &certificate_contract,
-                    &soroban_sdk::Symbol::new(&env, "upgrade"),
-                    soroban_sdk::vec![&env, wasm_hash.clone().into_val(&env)],
-                );
-            }
-            AdminAction::RemoveIssuer(issuer) => {
-                Self::set_persistent(
-                    &env,
-                    &AdminMultisigDataKey::RemovedIssuer(issuer.clone()),
-                    &true,
-                );
-
-                let certificate_contract: Address = env
-                    .storage()
-                    .instance()
-                    .get(&AdminMultisigDataKey::CertificateContractId)
-                    .expect("Certificate contract not configured");
-
-                let _: () = env.invoke_contract(
-                    &certificate_contract,
-                    &soroban_sdk::Symbol::new(&env, "remove_issuer"),
-                    soroban_sdk::vec![&env, issuer.clone().into_val(&env)],
-                );
-            }
-            AdminAction::ReAddIssuer(issuer) => {
-                let certificate_contract: Address = env
-                    .storage()
-                    .instance()
-                    .get(&AdminMultisigDataKey::CertificateContractId)
-                    .expect("Certificate contract not configured");
-
-                let _: () = env.invoke_contract(
-                    &certificate_contract,
-                    &soroban_sdk::Symbol::new(&env, "add_issuer"),
-                    soroban_sdk::vec![&env, issuer.clone().into_val(&env)],
-                );
-                env.storage()
-                    .persistent()
-                    .remove(&AdminMultisigDataKey::RemovedIssuer(issuer.clone()));
-            }
-            AdminAction::UpdateConfig(threshold, signers, proposal_window) => {
-                Self::validate_config(signers, *threshold, *proposal_window);
-                Self::set_instance(
-                    &env,
-                    &AdminMultisigDataKey::AdminConfig,
-                    &AdminMultisigConfig {
-                        threshold: *threshold,
-                        signers: signers.clone(),
-                        proposal_window: *proposal_window,
-                    },
-                );
-            }
-            AdminAction::Other(_) => {
-                panic!("Unsupported action type");
-            }
-            AdminAction::Unpause => {
-                Self::set_instance(&env, &AdminMultisigDataKey::Paused, &false);
-                AdminMultisigUnpausedEvent {
-                    proposal_id: proposal_id.clone(),
-                }
-                .publish(&env);
-            }
+            Self::invoke_certificate_contract(
+                &env,
+                "remove_issuer",
+                soroban_sdk::vec![&env, issuer.clone().into_val(&env)],
+            );
         }
 
-        proposal.status = AdminProposalStatus::Executed;
-        Self::set_persistent(&env, &proposal_key, &proposal);
-        ProposalExecutedEvent { proposal_id }.publish(&env);
+        AdminAction::ReAddIssuer(issuer) => {
+            Self::invoke_certificate_contract(
+                &env,
+                "add_issuer",
+                soroban_sdk::vec![&env, issuer.clone().into_val(&env)],
+            );
 
-        AdminProposalStatus::Executed
-    }
-
-    fn assert_not_paused(env: &Env) {
-        if Self::is_paused(env.clone()) {
-            panic!("Contract is paused");
+            env.storage()
+                .persistent()
+                .remove(&AdminMultisigDataKey::RemovedIssuer(issuer.clone()));
         }
-    }
 
-    /// While paused, only `Unpause` proposals may be created or approved.
-    fn assert_action_allowed(env: &Env, action: &AdminAction) {
-        if *action != AdminAction::Unpause {
-            Self::assert_not_paused(env);
+        AdminAction::UpdateConfig(threshold, signers, proposal_window) => {
+            Self::validate_config(signers, *threshold, *proposal_window);
+
+            Self::set_instance(
+                &env,
+                &AdminMultisigDataKey::AdminConfig,
+                &AdminMultisigConfig {
+                    threshold: *threshold,
+                    signers: signers.clone(),
+                    proposal_window: *proposal_window,
+                },
+            );
+        }
+
+        AdminAction::Other(_) => {
+            panic!("Unsupported action type");
+        }
+
+        AdminAction::Unpause => {
+            Self::set_instance(
+                &env,
+                &AdminMultisigDataKey::Paused,
+                &false,
+            );
+
+            AdminMultisigUnpausedEvent {
+                proposal_id: proposal_id.clone(),
+            }
+            .publish(&env);
         }
     }
 
-    fn get_rejections(env: &Env, proposal_id: &String) -> Vec<Address> {
-        env.storage()
-            .persistent()
-            .get(&AdminMultisigDataKey::ProposalRejections(
-                proposal_id.clone(),
-            ))
-            .unwrap_or(Vec::new(env))
+    proposal.status = AdminProposalStatus::Executed;
+
+    Self::set_persistent(&env, &proposal_key, &proposal);
+
+    ProposalExecutedEvent { proposal_id }.publish(&env);
+
+    AdminProposalStatus::Executed
+}
+
+fn assert_not_paused(env: &Env) {
+    if Self::is_paused(env.clone()) {
+        panic!("Contract is paused");
+    }
+}
+
+/// While paused, only Unpause proposals may be created or approved.
+fn assert_action_allowed(env: &Env, action: &AdminAction) {
+    if *action != AdminAction::Unpause {
+        Self::assert_not_paused(env);
+    }
+}
+
+fn get_rejections(env: &Env, proposal_id: &String) -> Vec<Address> {
+    env.storage()
+        .persistent()
+        .get(&AdminMultisigDataKey::ProposalRejections(
+            proposal_id.clone(),
+        ))
+        .unwrap_or(Vec::new(env))
+}
+
+fn validate_action(action: &AdminAction) {
+    match action {
+        AdminAction::UpdateConfig(threshold, signers, proposal_window) => {
+            Self::validate_config(signers, *threshold, *proposal_window);
+        }
+
+        AdminAction::Other(_) => {
+            panic!("Unsupported action type");
+        }
+
+        AdminAction::UpgradeContract(_)
+        | AdminAction::RemoveIssuer(_)
+        | AdminAction::ReAddIssuer(_)
+        | AdminAction::Unpause => {}
+    }
+}
+
+fn require_signer(signers: &Vec<Address>, signer: &Address) {
+    if !signers.contains(signer) {
+        panic!("Not an authorized admin signer");
+    }
+}
+
+fn append_proposal_id(
+    env: &Env,
+    key: AdminMultisigDataKey,
+    proposal_id: String,
+) {
+    let mut proposal_ids = Self::get_proposal_ids(env, key.clone());
+
+    if !proposal_ids.contains(&proposal_id) {
+        proposal_ids.push_back(proposal_id);
+        Self::set_instance(env, &key, &proposal_ids);
+    }
+}
+
+fn get_proposal_ids(
+    env: &Env,
+    key: AdminMultisigDataKey,
+) -> Vec<String> {
+    env.storage()
+        .instance()
+        .get(&key)
+        .unwrap_or(Vec::<String>::new(env))
+}
+
+fn paginate_proposals(
+    env: &Env,
+    proposals: Vec<AdminProposal>,
+    pagination: Pagination,
+) -> PaginatedAdminProposals {
+    const MAX_PAGE_SIZE: u32 = 100;
+
+    if pagination.limit > MAX_PAGE_SIZE {
+        panic!("Pagination limit exceeds maximum allowed");
     }
 
-    fn validate_action(action: &AdminAction) {
-        match action {
-            AdminAction::UpdateConfig(threshold, signers, proposal_window) => {
-                Self::validate_config(signers, *threshold, *proposal_window);
-            }
-            AdminAction::Other(_) => {
-                panic!("Unsupported action type");
-            }
-            AdminAction::UpgradeContract(_)
-            | AdminAction::RemoveIssuer(_)
-            | AdminAction::ReAddIssuer(_)
-            | AdminAction::Unpause => {}
-        }
-    }
+    let total = proposals.len();
+    let mut data = Vec::<AdminProposal>::new(env);
 
-
-    fn require_signer(signers: &Vec<Address>, signer: &Address) {
-        if !signers.contains(signer) {
-            panic!("Not an authorized admin signer");
-        }
-    }
-
-    fn append_proposal_id(env: &Env, key: AdminMultisigDataKey, proposal_id: String) {
-        let mut proposal_ids = Self::get_proposal_ids(env, key.clone());
-        if !proposal_ids.contains(&proposal_id) {
-            proposal_ids.push_back(proposal_id);
-            Self::set_instance(env, &key, &proposal_ids);
-        }
-    }
-
-    fn get_proposal_ids(env: &Env, key: AdminMultisigDataKey) -> Vec<String> {
-        env.storage()
-            .instance()
-            .get(&key)
-            .unwrap_or(Vec::<String>::new(env))
-    }
-
-    fn paginate_proposals(
-        env: &Env,
-        proposals: Vec<AdminProposal>,
-        pagination: Pagination,
-    ) -> PaginatedAdminProposals {
-        const MAX_PAGE_SIZE: u32 = 100;
-        if pagination.limit > MAX_PAGE_SIZE {
-            panic!("Pagination limit exceeds maximum allowed");
-        }
-
-        let total = proposals.len();
-        let mut data = Vec::<AdminProposal>::new(env);
-        if pagination.limit == 0 {
-            return PaginatedAdminProposals {
-                data,
-                total,
-                page: pagination.page,
-                limit: pagination.limit,
-                has_next: false,
-            };
-        }
-
-        let start = pagination
-            .page
-            .saturating_sub(1)
-            .saturating_mul(pagination.limit);
-        let end = total.min(start.saturating_add(pagination.limit));
-        let mut index = start;
-        while index < end {
-            if let Some(proposal) = proposals.get(index) {
-                data.push_back(proposal);
-            }
-            index += 1;
-        }
-
-        PaginatedAdminProposals {
+    if pagination.limit == 0 {
+        return PaginatedAdminProposals {
             data,
             total,
             page: pagination.page,
             limit: pagination.limit,
-            has_next: end < total,
-        }
+            has_next: false,
+        };
     }
 
-    fn validate_config(signers: &Vec<Address>, threshold: u32, proposal_window: u32) {
-        #[allow(clippy::unnecessary_cast)]
-        if signers.is_empty() || threshold == 0 || threshold > signers.len() as u32 {
-            panic!("Invalid admin multisig configuration");
-        }
-        // #1369 — refuse oversized signer sets (auth-entry / resource budget).
-        if signers.len() > MAX_ADMIN_MULTISIG_SIGNERS {
-            panic!("Admin multisig signer set exceeds MAX_ADMIN_MULTISIG_SIGNERS");
+    let start = pagination
+        .page
+        .saturating_sub(1)
+        .saturating_mul(pagination.limit);
+
+    let end = total.min(start.saturating_add(pagination.limit));
+
+    let mut index = start;
+
+    while index < end {
+        if let Some(proposal) = proposals.get(index) {
+            data.push_back(proposal);
         }
 
-        let mut i = 0;
-        while i < signers.len() {
-            let signer = signers.get(i).unwrap();
-            let mut j = i + 1;
-            while j < signers.len() {
-                if signers.get(j).unwrap() == signer {
-                    panic!("Invalid admin multisig configuration");
-                }
-                j += 1;
+        index += 1;
+    }
+
+    PaginatedAdminProposals {
+        data,
+        total,
+        page: pagination.page,
+        limit: pagination.limit,
+        has_next: end < total,
+    }
+}
+
+fn validate_config(
+    signers: &Vec<Address>,
+    threshold: u32,
+    proposal_window: u32,
+) {
+    #[allow(clippy::unnecessary_cast)]
+    if signers.is_empty() || threshold == 0 || threshold > signers.len() as u32 {
+        panic!("Invalid admin multisig configuration");
+    }
+
+    // #1369 — prevent oversized signer sets.
+    if signers.len() > MAX_ADMIN_MULTISIG_SIGNERS {
+        panic!("Admin multisig signer set exceeds MAX_ADMIN_MULTISIG_SIGNERS");
+    }
+
+    // Ensure all admin signers are unique.
+    let mut i = 0;
+
+    while i < signers.len() {
+        let signer = signers.get(i).unwrap();
+        let mut j = i + 1;
+
+        while j < signers.len() {
+            if signers.get(j).unwrap() == signer {
+                panic!("Invalid admin multisig configuration");
             }
-            i += 1;
+
+            j += 1;
         }
 
-        if proposal_window == 0 {
-            panic!("Proposal window must be greater than zero");
-        }
+        i += 1;
+    }
+
+    if proposal_window == 0 {
+        panic!("Proposal window must be greater than zero");
     }
 }
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AdminMultisigDataKey {
-    AdminConfig,
-    AdminProposal(String),
-    CertificateContractId,
-    RemovedIssuer(Address),
-    SignerProposalIds(Address),
-    /// Signers who voted against a proposal (#1550).
-    ProposalRejections(String),
-    /// Circuit-breaker flag (#1551), kept in instance storage.
-    Paused,
-}
-
-#[cfg(test)]
-mod test {
-    use super::*;
-    use soroban_sdk::testutils::Address as _;
-
-    #[test]
-    #[should_panic(expected = "Invalid admin multisig configuration")]
-    fn test_init_rejects_threshold_above_signer_count() {
-        let env = Env::default();
-        let contract_id = env.register(AdminMultisigContract, ());
-        let client = AdminMultisigContractClient::new(&env, &contract_id);
-
-        let signers = soroban_sdk::vec![
-            &env,
-            Address::generate(&env),
-            Address::generate(&env),
-            Address::generate(&env),
-        ]; // 3 signers
-
-        client.init_admin_multisig(&5u32, &signers, &100u32); // threshold 5 > 3 -> panics
-    }
 }

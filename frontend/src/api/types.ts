@@ -47,6 +47,8 @@ export interface AuthResponse {
 export interface Certificate {
   id: string;
   serialNumber: string;
+  /** Code consumed by GET /certificates/verify/:code; used for share links. */
+  verificationCode?: string;
   recipientName: string;
   recipientEmail: string;
   title: string;

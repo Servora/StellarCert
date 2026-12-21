@@ -194,7 +194,19 @@ export async function apiClient<T>(
         tokenStorage.clearTokens();
       }
 
-      throw errorData;
+      // Construct a real Error instance. Throwing the parsed JSON body left
+      // callers with a plain object: `instanceof Error` failed and the backend's
+      // message was silently replaced by a generic fallback (#1503).
+      throw new ApiError(
+        typeof errorData?.message === "string"
+          ? errorData.message
+          : response.statusText || "API request failed",
+        typeof errorData?.statusCode === "number"
+          ? errorData.statusCode
+          : response.status,
+        typeof errorData?.error === "string" ? errorData.error : undefined,
+        errorData?.details,
+      );
     }
 
     if (response.status === 204) {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowRightLeft, Check, X, Inbox } from "lucide-react";
 import type { CertificateTransfer } from "../api/types";
+import { getErrorMessage } from "../api/types";
 import {
   useApproveTransferMutation,
   useRejectTransferMutation,
@@ -18,8 +19,10 @@ type ActiveAction =
   | { kind: "reject"; transfer: CertificateTransfer }
   | null;
 
-const errorMessage = (err: unknown, fallback: string) =>
-  err instanceof Error && err.message ? err.message : fallback;
+const errorMessage = (err: unknown, fallback: string) => {
+  const message = getErrorMessage(err);
+  return message === "An unexpected error occurred" ? fallback : message;
+};
 
 /**
  * Recipient side of the certificate transfer flow: lists transfers waiting on

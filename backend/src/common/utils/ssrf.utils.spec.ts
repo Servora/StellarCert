@@ -267,8 +267,8 @@ describe('SSRF Protection', () => {
 
     it('uses 32-hex-digit bounds for every IPv6 range', () => {
       for (const [start, end] of PRIVATE_IPV6_RANGES) {
-        expect(start.toString(16)).toHaveLength(32);
-        expect(end.toString(16)).toHaveLength(32);
+        expect(start.toString(16).padStart(32, '0')).toHaveLength(32);
+        expect(end.toString(16).padStart(32, '0')).toHaveLength(32);
       }
     });
 

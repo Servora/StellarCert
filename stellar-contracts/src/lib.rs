@@ -57,6 +57,8 @@ pub use crl::{
     RevocationInfo, RevocationReason,
 };
 
+mod transfer_fee;
+
 pub mod persistent;
 
 mod admin_multisig;
@@ -170,6 +172,21 @@ impl CertificateContract {
             .instance()
             .get(&DataKey::Paused)
             .unwrap_or(false)
+    }
+
+    /// Set the token and recipient used for certificate-related fees.
+    /// Admin-only (#1581): authorization is checked against the contract's
+    /// own stored admin via `require_admin`, never against a caller-supplied
+    /// address, so only the real admin can change this.
+    pub fn set_fee_config(env: Env, fee_token: Address, fee_recipient: Address) {
+        Self::require_admin(&env);
+        transfer_fee::set_fee_config(&env, fee_token, fee_recipient);
+        persistent::extend_instance_ttl(&env, None);
+    }
+
+    /// Returns the configured fee token and recipient, if set.
+    pub fn get_fee_config(env: Env) -> Option<(Address, Address)> {
+        transfer_fee::get_fee_config(&env)
     }
 
     /// Panics when the circuit breaker is engaged. Must be the first check in

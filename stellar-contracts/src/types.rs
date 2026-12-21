@@ -76,6 +76,10 @@ pub enum DataKey {
     /// Next `MirroredRevocation` index to replay into the current CRL. Present
     /// only while a backfill is pending after a CRL change.
     CrlBackfillCursor,
+    /// Token used to pay certificate-related fees (#1581).
+    FeeToken,
+    /// Recipient of certificate-related fees (#1581).
+    FeeRecipient,
 }
 
 #[contracttype]

@@ -114,7 +114,7 @@ Request
 ```
 Error Occurs
   │
-  ├─► HttpExceptionFilter
+  ├─► GlobalExceptionFilter
   │    ├─► LoggingService.error()
   │    │    └─► Logs with correlationId
   │    │
@@ -420,7 +420,7 @@ Unhandled Exception
              │
              ▼
 ┌──────────────────────────┐
-│ HttpExceptionFilter      │
+│ GlobalExceptionFilter    │
 ├──────────────────────────┤
 │ 1. Extract error info    │
 │ 2. Add correlation ID    │

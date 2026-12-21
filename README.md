@@ -6,27 +6,27 @@ A decentralized certificate program management system built on the Stellar block
 Get the stack running from a clean clone:
 
 ```bash
-# 1. Install root dependencies (this does NOT populate backend/node_modules)
+# 1. Install all dependencies for the entire monorepo (frontend + backend)
+#    npm workspaces hoists shared packages into the root node_modules.
+#    Do NOT run a separate `npm install` inside backend/ or frontend/ —
+#    doing so desyncs the hoisted tree and breaks cross-env/jest/tsc binaries.
 npm install
 
-# 2. Install backend dependencies separately
-(cd backend && npm install)
-
-# 3. Create the compose environment file (docker compose reads ./.env)
+# 2. Create the compose environment file (docker compose reads ./.env)
 #    Every value in .env.example is a required placeholder; docker-compose.yml
 #    fails fast with ${VAR:?} if one is missing or empty.
 cp .env.example .env
 
-# 4. Start Postgres and Redis
+# 3. Start Postgres and Redis
 docker compose up -d postgres redis
 
-# 5. Copy the backend environment file
+# 4. Copy the backend environment file
 cp backend/.env.example backend/.env
 
-# 6. Start development servers (backend :3000, frontend :5173)
+# 5. Start development servers (backend :3000, frontend :5173)
 npm run dev
 
-# 7. Verify the API is running
+# 6. Verify the API is running
 curl http://localhost:3000/api/v1/health
 ```
 
@@ -68,90 +68,45 @@ PDF Export: Download certificates as PDF documents
 🏗️ Project Structure
 
 stellarcert/
-├── frontend/ # React Application
-│ ├── public/
+├── backend/ # NestJS API
 │ ├── src/
-│ │ ├── components/ # Reusable components
-│ │ │ ├── Certificate/
-│ │ │ ├── Dashboard/
-│ │ │ ├── Issuer/
-│ │ │ └── Shared/
-│ │ ├── contexts/ # React contexts (Auth, Stellar)
-│ │ ├── hooks/ # Custom React hooks
-│ │ ├── pages/ # Page components
-│ │ │ ├── Home/
-│ │ │ ├── Verify/
-│ │ │ ├── Issue/
-│ │ │ ├── Dashboard/
-│ │ │ └── Admin/
-│ │ ├── services/ # API and Stellar services
-│ │ ├── utils/ # Helper functions
-│ │ ├── types/ # TypeScript definitions
-│ │ └── styles/ # CSS/SCSS files
-│ ├── package.json
-│ └── vite.config.ts # or webpack.config.js
-│
-├── backend/ # NestJS Application
-│ ├── src/
-│ │ ├── modules/
-│ │ │ ├── auth/ # Authentication
-│ │ │ ├── certificate/# Certificate management
-│ │ │ ├── issuer/ # Issuer management
-│ │ │ ├── stellar/ # Stellar integration
-│ │ │ └── user/ # User management
 │ │ ├── common/
-│ │ │ ├── guards/ # Auth guards
-│ │ │ ├── filters/ # Exception filters
-│ │ │ ├── interceptors/# Interceptors
-│ │ │ └── decorators/ # Custom decorators
-│ │ ├── config/ # Configuration files
-│ │ ├── contracts/ # Smart contract ABIs (if using Soroban)
-│ │ ├── database/ # Database models and migrations
-│ │ │ ├── entities/
-│ │ │ ├── migrations/
-│ │ │ └── repositories/
-│ │ └── utils/ # Utility functions
-│ ├── test/ # Test files
-│ ├── package.json
-│ ├── nest-cli.json
-│ └── tsconfig.json
-│
-├── stellar-contracts/ # Stellar Soroban Smart Contracts
+│ │ ├── config/
+│ │ ├── database/
+│ │ ├── modules/
+│ │ └── utils/
+│ ├── test/
+│ ├── Dockerfile
+│ └── package.json
+├── docs/
+│ ├── security/
+│ └── Contributing.md
+├── frontend/ # React application
+│ ├── e2e/
+│ ├── scripts/
 │ ├── src/
-│ │ ├── lib.rs # Main certificate contract
-│ │ ├── multisig.rs # Multi-signature operations
-│ │ ├── crl.rs # Certificate revocation lists
-│ │ ├── types.rs # Shared types and data structures
-│ │ └── admin_multisig.rs # Admin multisig functionality
-│ ├── tests/ # Contract tests
-│ └── Cargo.toml
-│
-├── shared/ # Shared code between frontend/backend
-│ ├── types/ # Shared TypeScript types
-│ ├── constants/ # Shared constants
-│ └── utils/ # Shared utilities
-│
-├── docker/ # Docker configuration
-│ ├── Dockerfile.frontend
-│ ├── Dockerfile.backend
-│ └── docker-compose.yml
-│
-├── docs/ # Documentation
-│ ├── api/ # API documentation
-│ ├── stellar/ # Stellar integration docs
-│ └── deployment/ # Deployment guides
-│
-├── scripts/ # Utility scripts
-│ ├── setup-stellar.js
-│ ├── deploy-contracts.js
-│ └── seed-database.js
-│
-├── .env.example # Environment variables template
-├── .gitignore
-├── package.json # Root package.json (workspace)
-├── README.md # This file
-├── LICENSE
-└── docker-compose.yml # Full stack docker compose
+│ │ ├── api/
+│ │ ├── components/
+│ │ ├── context/
+│ │ ├── hooks/
+│ │ ├── pages/
+│ │ └── utils/
+│ ├── Dockerfile
+│ └── package.json
+├── load-test/
+├── monitoring/
+│ └── grafana/
+├── nginx/
+├── stellar-contracts/ # Stellar Soroban smart contracts
+│ ├── src/
+│ ├── Cargo.toml
+│ └── build-contracts.sh
+├── .env.example
+├── .env.soroban.example
+├── deploy-contracts.sh
+├── docker-compose.yml
+├── docker-compose.dev.yml
+└── package.json
 
 📋 Prerequisites
 Required Software
@@ -176,20 +131,27 @@ Friendbot (for testnet funding)
    bash
    git clone https://github.com/Servora/StellarCert.git
    cd stellarcert
-2. Setup Backend
+2. Install all dependencies
    bash
-   cd backend
-   cp .env.example .env
 
-# Edit .env with your configuration
+# Run once from the repo root. npm workspaces installs and hoists all
 
-npm install
-npm run db:migrate
-npm run seed 3. Setup Frontend
+# frontend and backend dependencies automatically.
+
+# Do NOT run `npm install` inside backend/ or frontend/ — that desyncs
+
+# the workspace-hoisted binaries (cross-env, jest, tsc, etc.).
+
+npm install 3. Setup Backend
 bash
-cd ../frontend
-cp .env.example .env
-npm install 4. Setup Stellar (Optional - for contract deployment)
+cp backend/.env.example backend/.env
+
+# Edit backend/.env with your configuration
+
+npm run --workspace=backend db:migrate
+npm run --workspace=backend seed 4. Setup Frontend
+bash
+cp frontend/.env.example frontend/.env 5. Setup Stellar (Optional - for contract deployment)
 bash
 cd ../stellar-contracts
 rustup target add wasm32v1-none
@@ -300,7 +262,7 @@ JWT_EXPIRY=24h
 # Server
 
 PORT=3000
-CORS_ORIGIN=http://localhost:5173
+ALLOWED_ORIGINS=http://localhost:5173
 Frontend (.env):
 
 env

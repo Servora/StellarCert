@@ -188,3 +188,43 @@ describe("UserManagement activity history (#1322)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Forbidden");
   });
 });
+
+describe("UserManagement status toggle accessibility (#1525)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(userApi.getAll).mockResolvedValue({
+      data: [
+        { ...makeUser(1), isActive: true },
+        { ...makeUser(2), isActive: false },
+      ],
+      meta: {
+        total: 2,
+        page: 1,
+        limit: 10,
+        totalPages: 1,
+        hasNextPage: false,
+        hasPreviousPage: false,
+      },
+    } as never);
+    vi.mocked(userApi.toggleStatus).mockResolvedValue({} as never);
+  });
+
+  it("exposes role='switch', aria-checked, and descriptive aria-label for active and inactive users", async () => {
+    renderWithProviders(<UserManagement />);
+
+    const deactivateSwitch = await screen.findByRole("switch", {
+      name: "Deactivate User 1",
+    });
+    expect(deactivateSwitch).toHaveAttribute("aria-checked", "true");
+
+    const activateSwitch = screen.getByRole("switch", {
+      name: "Activate User 2",
+    });
+    expect(activateSwitch).toHaveAttribute("aria-checked", "false");
+
+    fireEvent.click(deactivateSwitch);
+    await waitFor(() => {
+      expect(userApi.toggleStatus).toHaveBeenCalledWith("u1", false);
+    });
+  });
+});

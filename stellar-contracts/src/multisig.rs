@@ -2,8 +2,8 @@ use crate::multisig_common;
 use soroban_sdk::{contract, Address, Env, IntoVal, String, Symbol, Val, Vec};
 
 use crate::{
-    DataKey, MultisigConfig, OptionalRequestStatus, PaginatedResult, Pagination, PendingRequest,
-    RequestStatus, SignatureResult,
+    ContractPausedEvent, ContractUnpausedEvent, DataKey, MultisigConfig, OptionalRequestStatus,
+    PaginatedResult, Pagination, PendingRequest, RequestStatus, SignatureResult,
 };
 
 #[contract]
@@ -37,6 +37,46 @@ impl MultisigCertificateContract {
         Self::set_instance(&env, &DataKey::Admin, &admin);
     }
 
+    // --- Circuit breaker (#1551) ---
+    //
+    // Mirrors `CertificateContract` (#1365). While paused, every entry point
+    // that mutates multisig configuration or request state panics with
+    // "Contract is paused": `init_multisig_config`, `update_multisig_config`,
+    // `update_issuer_admin`, `propose_certificate`, `approve_request`,
+    // `reject_request` and `issue_approved_certificate`. The contract admin can
+    // still run `pause`/`unpause` and `set_certificate_contract` to remediate,
+    // and read-only views are unaffected.
+
+    /// Engage the circuit breaker. Contract-admin only. Idempotent.
+    pub fn pause(env: Env) {
+        let admin = Self::get_admin(env.clone());
+        admin.require_auth();
+        Self::set_instance(&env, &DataKey::Paused, &true);
+        ContractPausedEvent { admin }.publish(&env);
+    }
+
+    /// Release the circuit breaker. Contract-admin only. Idempotent.
+    pub fn unpause(env: Env) {
+        let admin = Self::get_admin(env.clone());
+        admin.require_auth();
+        Self::set_instance(&env, &DataKey::Paused, &false);
+        ContractUnpausedEvent { admin }.publish(&env);
+    }
+
+    /// Whether the circuit breaker is engaged.
+    pub fn is_paused(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false)
+    }
+
+    fn assert_not_paused(env: &Env) {
+        if Self::is_paused(env.clone()) {
+            panic!("Contract is paused");
+        }
+    }
+
     /// Initialize multisig configuration for an issuer
     #[allow(clippy::too_many_arguments)] // Soroban contract entry points cannot use struct params
     pub fn init_multisig_config(
@@ -47,6 +87,7 @@ impl MultisigCertificateContract {
         max_signers: u32,
         admin: Address,
     ) {
+        Self::assert_not_paused(&env);
         admin.require_auth();
 
         // Validate parameters
@@ -84,6 +125,7 @@ impl MultisigCertificateContract {
         new_signers: Option<Vec<Address>>,
         new_max_signers: Option<u32>,
     ) {
+        Self::assert_not_paused(&env);
         let admin: Address = env
             .storage()
             .instance()
@@ -119,6 +161,7 @@ impl MultisigCertificateContract {
     }
 
     pub fn update_issuer_admin(env: Env, issuer: Address, new_admin: Address) {
+        Self::assert_not_paused(&env);
         let current_admin: Address = env
             .storage()
             .instance()
@@ -147,6 +190,7 @@ impl MultisigCertificateContract {
         metadata: String,
         expiration_days: u32,
     ) -> PendingRequest {
+        Self::assert_not_paused(&env);
         // Without this anyone could raise requests in an issuer's name and
         // fill every signer's SignerRequestIds list with junk. The lib.rs
         // counterpart has always required it; this one did not.
@@ -197,6 +241,7 @@ impl MultisigCertificateContract {
 
     /// Approve a pending certificate request
     pub fn approve_request(env: Env, request_id: String, approver: Address) -> SignatureResult {
+        Self::assert_not_paused(&env);
         approver.require_auth();
 
         let mut request: PendingRequest = env
@@ -274,6 +319,7 @@ impl MultisigCertificateContract {
         rejector: Address,
         reason: Option<String>,
     ) -> SignatureResult {
+        Self::assert_not_paused(&env);
         rejector.require_auth();
 
         let mut request: PendingRequest = env
@@ -341,6 +387,7 @@ impl MultisigCertificateContract {
 
     /// Issue an approved certificate
     pub fn issue_approved_certificate(env: Env, request_id: String) -> bool {
+        Self::assert_not_paused(&env);
         let mut request: PendingRequest = env
             .storage()
             .instance()

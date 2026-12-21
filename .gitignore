@@ -63,3 +63,4 @@ load-test/results/
 # Playwright e2e run artifacts
 frontend/test-results/
 frontend/playwright-report/
+docker-compose.override.yml

@@ -416,7 +416,12 @@ export class CertificateController {
     @Query('limit') limit = 10,
   ) {
     // Email matching is gated on the verified flag inside the service.
-    return this.certificateService.findForRecipient(user.id, +page, +limit);
+    const certs = await this.certificateService.findForRecipient(
+      user.id,
+      +page,
+      +limit,
+    );
+    return certs.map((c) => this.mapper.toResponse(c));
   }
 
   @Get('user/:userId')

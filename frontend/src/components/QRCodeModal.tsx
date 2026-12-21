@@ -101,7 +101,7 @@ export default function QRCodeModal({
 
   return (
     <>
-      
+
       <Modal
         isOpen={isOpen}
         onClose={onClose}
@@ -152,7 +152,10 @@ export default function QRCodeModal({
                   Verified
                 </span>
               </div>
-              <h2 id="qr-code-modal-title" className="text-white font-semibold text-lg leading-tight truncate max-w-xs">
+              <h2
+                id="qr-code-modal-title"
+                className="text-white font-semibold text-lg leading-tight truncate max-w-xs"
+              >
                 {certificateName}
               </h2>
             </div>
@@ -175,7 +178,15 @@ export default function QRCodeModal({
                 e.currentTarget.style.color = "#6b6b85";
               }}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                aria-hidden="true"
+              >
                 <path d="M18 6L6 18M6 6l12 12" />
               </svg>
             </button>
@@ -202,7 +213,11 @@ export default function QRCodeModal({
                 />
               ))}
 
-              <div ref={qrRef} className="p-3 rounded-lg" style={{ background: "#ffffff" }}>
+              <div
+                ref={qrRef}
+                className="p-3 rounded-lg"
+                style={{ background: "#ffffff" }}
+              >
                 <QRCodeCanvas
                   value={verificationUrl}
                   size={200}
@@ -234,7 +249,10 @@ export default function QRCodeModal({
                 <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                 <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
               </svg>
-              <span className="text-xs truncate flex-1" style={{ color: "#7c7c9a", letterSpacing: "0.01em" }}>
+              <span
+                className="text-xs truncate flex-1"
+                style={{ color: "#7c7c9a", letterSpacing: "0.01em" }}
+              >
                 {verificationUrl}
               </span>
             </div>
@@ -246,21 +264,39 @@ export default function QRCodeModal({
               onClick={handleCopy}
               className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium transition-all duration-200"
               style={{
-                background: copied ? "rgba(34,197,94,0.15)" : "rgba(255,255,255,0.05)",
+                background: copied
+                  ? "rgba(34,197,94,0.15)"
+                  : "rgba(255,255,255,0.05)",
                 border: `1px solid ${copied ? "rgba(34,197,94,0.3)" : "rgba(255,255,255,0.08)"}`,
                 color: copied ? "#4ade80" : "#c4c4d4",
               }}
             >
               {copied ? (
                 <>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    aria-hidden="true"
+                  >
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
                   Copied!
                 </>
               ) : (
                 <>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    aria-hidden="true"
+                  >
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
                   </svg>
@@ -284,14 +320,31 @@ export default function QRCodeModal({
             >
               {downloading ? (
                 <>
-                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                  <svg
+                    className="animate-spin"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    aria-hidden="true"
+                  >
                     <path d="M21 12a9 9 0 1 1-6.219-8.56" />
                   </svg>
                   Saving...
                 </>
               ) : (
                 <>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    aria-hidden="true"
+                  >
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                     <polyline points="7 10 12 15 17 10" />
                     <line x1="12" y1="15" x2="12" y2="3" />

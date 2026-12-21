@@ -225,8 +225,8 @@ export default function VerifyCertificate(): JSX.Element {
           </h2>
         </div>
         <p className="mt-2 max-w-2xl text-sm text-gray-600 dark:text-slate-300">
-          Enter a certificate serial number to verify its authenticity and view
-          details.
+          Enter a certificate verification code to verify its authenticity and
+          view details.
         </p>
       </div>
 
@@ -239,7 +239,7 @@ export default function VerifyCertificate(): JSX.Element {
                 htmlFor="serial"
                 className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400"
               >
-                Certificate Serial Number
+                Certificate Verification Code
               </label>
               <div className="mt-2 flex gap-2">
                 <input
@@ -247,10 +247,10 @@ export default function VerifyCertificate(): JSX.Element {
                   type="text"
                   value={serial}
                   onChange={(e) => setSerial(e.target.value)}
-                  placeholder="44c2adef-b514-4a37-ba07-6cef7bffba87"
+                  placeholder="KWZ2UY33"
                   className="flex-1 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-slate-950/70 px-4 py-3 text-sm text-gray-900  outline-none placeholder:text-gray-400 dark:text-slate-500 focus:border-primary"
                   disabled={state.loading}
-                  aria-label="Certificate Serial Number"
+                  aria-label="Certificate Verification Code"
                   aria-required="true"
                 />
                 <button
@@ -570,7 +570,8 @@ export default function VerifyCertificate(): JSX.Element {
           {!state.loading && !state.result && !state.error && (
             <div className="text-center py-12">
               <p className="text-sm text-gray-500 dark:text-slate-400">
-                Enter a certificate serial number to view verification results.
+                Enter a certificate verification code to view verification
+                results.
               </p>
             </div>
           )}

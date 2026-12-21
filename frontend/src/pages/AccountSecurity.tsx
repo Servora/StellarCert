@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 import {
   listSessions,
   revokeAllSessions,
   revokeSession,
   type AuthSessionDto,
-} from '../api/endpoints';
+} from "../api/endpoints";
 
 /**
  * Account security panel (#1184): active sessions + sign out everywhere + 2FA status.
@@ -30,7 +30,7 @@ export default function AccountSecurity({
     try {
       setSessions(await listSessions());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load sessions');
+      setError(err instanceof Error ? err.message : "Failed to load sessions");
     } finally {
       setLoading(false);
     }
@@ -49,54 +49,72 @@ export default function AccountSecurity({
       await revokeSession(id);
       await reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to revoke session');
+      setError(err instanceof Error ? err.message : "Failed to revoke session");
     } finally {
       setBusyId(null);
     }
   };
 
   const onRevokeAll = async () => {
-    if (!window.confirm('Sign out of every device? You will need to log in again.')) {
+    if (
+      !window.confirm(
+        "Sign out of every device? You will need to log in again.",
+      )
+    ) {
       return;
     }
-    setBusyId('all');
+    setBusyId("all");
     try {
       await revokeAllSessions();
       // This device's session was revoked too, so tear down auth state the
       // same way logout does (drops the in-memory token and the query cache)
       // and route to login inside the SPA rather than with a hard reload (#1325).
       clearAuth();
-      navigate('/login', { replace: true });
+      navigate("/login", { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to sign out everywhere');
+      setError(
+        err instanceof Error ? err.message : "Failed to sign out everywhere",
+      );
       setBusyId(null);
     }
   };
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
-      <h2 className="text-lg font-semibold text-slate-900">Security</h2>
-      <p className="mt-1 text-sm text-slate-600">
+    <section className="rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 p-6 shadow-sm transition-colors duration-250">
+      <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+        Security
+      </h2>
+      <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
         Manage active sessions and two-factor authentication.
       </p>
 
-      <div className="mt-6 rounded-md bg-slate-50 p-4">
-        <h3 className="text-sm font-medium text-slate-800">Two-factor authentication</h3>
-        <p className="mt-1 text-sm text-slate-600">
-          Status:{' '}
-          <span className={twoFactorEnabled ? 'text-green-700' : 'text-amber-700'}>
-            {twoFactorEnabled ? 'Enabled' : 'Disabled'}
+      <div className="mt-6 rounded-md bg-slate-50 dark:bg-white/5 p-4">
+        <h3 className="text-sm font-medium text-slate-800 dark:text-slate-200">
+          Two-factor authentication
+        </h3>
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+          Status:{" "}
+          <span
+            className={
+              twoFactorEnabled
+                ? "text-green-700 dark:text-green-400"
+                : "text-amber-700 dark:text-amber-400"
+            }
+          >
+            {twoFactorEnabled ? "Enabled" : "Disabled"}
           </span>
         </p>
       </div>
 
       <div className="mt-6">
         <div className="flex items-center justify-between gap-3">
-          <h3 className="text-sm font-medium text-slate-800">Active sessions</h3>
+          <h3 className="text-sm font-medium text-slate-800 dark:text-slate-200">
+            Active sessions
+          </h3>
           <button
             type="button"
             onClick={() => void onRevokeAll()}
-            disabled={busyId === 'all' || loading}
+            disabled={busyId === "all" || loading}
             className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
           >
             Sign out everywhere
@@ -104,33 +122,40 @@ export default function AccountSecurity({
         </div>
 
         {error ? (
-          <p role="alert" className="mt-3 text-sm text-red-600">
+          <p
+            role="alert"
+            className="mt-3 text-sm text-red-600 dark:text-red-400"
+          >
             {error}
           </p>
         ) : null}
 
         {loading ? (
-          <p className="mt-3 text-sm text-slate-500">Loading sessions…</p>
+          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+            Loading sessions…
+          </p>
         ) : sessions.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">No active sessions.</p>
+          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+            No active sessions.
+          </p>
         ) : (
-          <ul className="mt-3 divide-y divide-slate-100 rounded-md border border-slate-200">
+          <ul className="mt-3 divide-y divide-slate-100 dark:divide-white/10 rounded-md border border-slate-200 dark:border-white/10">
             {sessions.map((s) => (
               <li
                 key={s.id}
                 className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div>
-                  <p className="text-sm font-medium text-slate-800">
-                    {s.device || s.userAgent || 'Unknown device'}
+                  <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                    {s.device || s.userAgent || "Unknown device"}
                     {s.current ? (
-                      <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800">
+                      <span className="ml-2 rounded bg-blue-100 dark:bg-blue-900/50 px-1.5 py-0.5 text-xs text-blue-800 dark:text-blue-300">
                         This device
                       </span>
                     ) : null}
                   </p>
-                  <p className="text-xs text-slate-500">
-                    IP {s.ipAddress || '—'} · Last used{' '}
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    IP {s.ipAddress || "—"} · Last used{" "}
                     {new Date(s.lastUsedAt).toLocaleString()}
                   </p>
                 </div>
@@ -139,7 +164,7 @@ export default function AccountSecurity({
                     type="button"
                     onClick={() => void onRevoke(s.id)}
                     disabled={busyId === s.id}
-                    className="rounded-md border border-slate-300 px-3 py-1 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    className="rounded-md border border-slate-300 dark:border-white/10 px-3 py-1 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 disabled:opacity-50"
                   >
                     Revoke
                   </button>

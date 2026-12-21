@@ -71,17 +71,34 @@ services:
       SOROBAN_ADMIN_SECRET: ${SOROBAN_ADMIN_SECRET:-}
       SOROBAN_RPC_URL: ${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
       ENABLE_SOROBAN_INTEGRATION: ${ENABLE_SOROBAN_INTEGRATION:-false}
+      # #1556: Express `trust proxy` (see backend/src/main.ts). Behind the
+      # production `nginx` service set TRUST_PROXY=1 in .env so req.ip is the
+      # real client (rate limiting, audit logs, verification history) instead
+      # of nginx's container IP. Left empty (= trust nothing) by default because
+      # the backend is also published directly on :3000, where trusting
+      # X-Forwarded-For would let any client spoof its IP (#1120).
+      TRUST_PROXY: ${TRUST_PROXY:-}
       NODE_ENV: production
       PORT: 3000
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
       DB_TYPE: postgres
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USERNAME: ${POSTGRES_USER:?POSTGRES_USER must be set in .env}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
       DB_NAME: ${POSTGRES_DB:?POSTGRES_DB must be set in .env}
+      # Forwarded so a managed PostgreSQL provider can use verified TLS. Local
+      # Compose Postgres does not use TLS (DB_SSL=false by default). The app
+      # requires DB_SSL=true whenever DB_SSL_CA is set.
+      DB_SSL: ${DB_SSL:-false}
+      DB_SSL_CA: ${DB_SSL_CA:-}
+      # Ignored at runtime (schema changes use migrations), forwarded so the
+      # startup warning in main.ts is reachable if it is set to true.
+      TYPEORM_SYNCHRONIZE: ${TYPEORM_SYNCHRONIZE:-false}
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}@redis:6379
       STELLAR_NETWORK: TESTNET
       STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+      STELLAR_ANCHORING_ENABLED: ${STELLAR_ANCHORING_ENABLED:-false}
       STELLAR_ISSUER_SECRET_KEY: ${STELLAR_ISSUER_SECRET_KEY:?STELLAR_ISSUER_SECRET_KEY must be set in .env}
       STELLAR_ISSUER_PUBLIC_KEY: ${STELLAR_ISSUER_PUBLIC_KEY:?STELLAR_ISSUER_PUBLIC_KEY must be set in .env}
       # environment.config.ts validates both secrets in production (>= 32 chars)
@@ -92,13 +109,36 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET must be set in .env (>= 32 characters)}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET must be set in .env (>= 32 characters)}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-3600}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://frontend:5173,https://localhost}
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://frontend:5173,https://localhost}
       # Base URL for links in emails, QR codes and PDFs (#1242).
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SENTRY_DSN: ${SENTRY_DSN:-}
+      ENABLE_SENTRY: ${ENABLE_SENTRY:-false}
       METRICS_ENABLED: ${METRICS_ENABLED:-true}
+      # Email delivery. Empty EMAIL_HOST/EMAIL_USERNAME leaves email disabled
+      # in production; configure SMTP or SendGrid in .env to enable delivery.
+      EMAIL_SERVICE: ${EMAIL_SERVICE:-}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_USERNAME: ${EMAIL_USERNAME:-}
+      EMAIL_PASSWORD: ${EMAIL_PASSWORD:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      # Bull Board queue dashboard at /admin/queues. Disabled in production
+      # unless enabled; when enabled it requires both Basic auth credentials.
+      BULL_BOARD_ENABLED: ${BULL_BOARD_ENABLED:-false}
+      BULL_BOARD_USERNAME: ${BULL_BOARD_USERNAME:-}
+      BULL_BOARD_PASSWORD: ${BULL_BOARD_PASSWORD:-}
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-90}
+      DUPLICATE_DETECTION_THRESHOLD: ${DUPLICATE_DETECTION_THRESHOLD:-0.7}
+      DUPLICATE_DETECTION_FUZZY_MATCHING: ${DUPLICATE_DETECTION_FUZZY_MATCHING:-true}
+      DUPLICATE_DETECTION_TIME_WINDOW_DAYS: ${DUPLICATE_DETECTION_TIME_WINDOW_DAYS:-30}
+      DUPLICATE_DETECTION_EMAIL_WEIGHT: ${DUPLICATE_DETECTION_EMAIL_WEIGHT:-0.5}
+      DUPLICATE_DETECTION_NAME_WEIGHT: ${DUPLICATE_DETECTION_NAME_WEIGHT:-0.3}
+      DUPLICATE_DETECTION_TITLE_WEIGHT: ${DUPLICATE_DETECTION_TITLE_WEIGHT:-0.2}
       # Storage (S3/MinIO) is optional: .env sets STORAGE_REQUIRED=false by
       # default, but that only takes effect if it's actually forwarded here.
       STORAGE_REQUIRED: ${STORAGE_REQUIRED:-false}
@@ -154,10 +194,9 @@ services:
 
   # Frontend Service (Production - Static files)
   #
-  # This container serves the SPA only. Its nginx.conf intentionally has no /api/
-  # proxy, so it MUST be reached through the reverse proxy below (the `nginx`
-  # service), which routes /api/ to the backend. Running frontend-prod on its own
-  # yields a UI that cannot reach the API. Bring up both together with:
+  # This container serves the SPA, and its nginx.conf also proxies /api/ to the
+  # backend so the SPA works standalone. In production, use the reverse proxy
+  # below (the `nginx` service) as the entry point. Bring up both together with:
   #   docker compose --profile production up frontend-prod nginx
   frontend-prod:
     build:
@@ -169,8 +208,12 @@ services:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:3000/api/v1}
     image: ${STELLARCERT_FRONTEND_IMAGE:-stellarcert-frontend:local}
     container_name: stellarcert_frontend_prod
-    ports:
-      - "8080:80"
+    # #1555: not published on the host. Rate limiting and the security headers
+    # (HSTS, CSP, X-Frame-Options, ...) are applied only by the `nginx` service,
+    # so a host port here would let clients bypass all of them. `expose` keeps
+    # port 80 reachable on the compose network for nginx's upstream only.
+    expose:
+      - "80"
     networks:
       - stellarcert_network
     restart: unless-stopped

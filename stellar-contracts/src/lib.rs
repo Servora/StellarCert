@@ -40,10 +40,10 @@ pub use types::{
     CertificateMetadataUpdatedEvent, CertificateReinstatedEvent, CertificateReissuedEvent,
     CertificateRevokedEvent, CertificateStatus, CertificateSuspendedEvent, CertificateTransfer,
     CertificateUnfrozenEvent, CertificateVersion, ContractPausedEvent, ContractUnpausedEvent,
-    ContractVersion, DataKey, IssuerAddedEvent, IssuerRemovedEvent, MultisigConfig,
-    OptionalRequestStatus, PaginatedResult, Pagination, PendingRequest, RequestStatus,
-    SignatureResult, TransferAcceptedEvent, TransferCompletedEvent, TransferHistoryEntry,
-    TransferStatus, VerificationReport, VerificationResult,
+    ContractVersion, CrlBackfillEvent, CrlBackfillStatus, CrlContractUpdatedEvent, DataKey,
+    IssuerAddedEvent, IssuerRemovedEvent, MultisigConfig, OptionalRequestStatus, PaginatedResult,
+    Pagination, PendingRequest, RequestStatus, SignatureResult, TransferAcceptedEvent,
+    TransferCompletedEvent, TransferStatus, VerificationReport, VerificationResult,
 };
 
 mod multisig;
@@ -53,9 +53,11 @@ pub use multisig::MultisigCertificateContract;
 mod crl;
 // Explicit re-exports replace `pub use crl::*`
 pub use crl::{
-    CRLContract, CRLContractClient, CRLInfo, CRLRevocationAddedEvent, RevocationInfo,
-    RevocationReason,
+    CRLContract, CRLContractClient, CRLInfo, CRLRevocationAddedEvent, CRLRevocationRemovedEvent,
+    RevocationInfo, RevocationReason,
 };
+
+mod transfer_fee;
 
 pub mod persistent;
 
@@ -72,9 +74,13 @@ mod admin_multisig_test;
 #[cfg(test)]
 mod comprehensive_tests;
 #[cfg(test)]
+mod config_binding_test;
+#[cfg(test)]
 mod crl_test;
 #[cfg(test)]
 mod events_test;
+#[cfg(test)]
+mod governance_safety_test;
 #[cfg(test)]
 mod hardening_test;
 #[cfg(test)]
@@ -166,6 +172,21 @@ impl CertificateContract {
             .instance()
             .get(&DataKey::Paused)
             .unwrap_or(false)
+    }
+
+    /// Set the token and recipient used for certificate-related fees.
+    /// Admin-only (#1581): authorization is checked against the contract's
+    /// own stored admin via `require_admin`, never against a caller-supplied
+    /// address, so only the real admin can change this.
+    pub fn set_fee_config(env: Env, fee_token: Address, fee_recipient: Address) {
+        Self::require_admin(&env);
+        transfer_fee::set_fee_config(&env, fee_token, fee_recipient);
+        persistent::extend_instance_ttl(&env, None);
+    }
+
+    /// Returns the configured fee token and recipient, if set.
+    pub fn get_fee_config(env: Env) -> Option<(Address, Address)> {
+        transfer_fee::get_fee_config(&env)
     }
 
     /// Panics when the circuit breaker is engaged. Must be the first check in
@@ -396,22 +417,157 @@ impl CertificateContract {
         .publish(&env);
     }
 
+    /// Maximum number of revocations replayed into a CRL per backfill call.
+    const MAX_CRL_BACKFILL_BATCH: u32 = 50;
+
     /// Configure the CRL contract that revocations must be mirrored into.
     /// Admin-only.
+    ///
+    /// Repointing an already configured CRL (#1549): the new CRL starts empty,
+    /// so every revocation previously mirrored into the old one would read as
+    /// "not revoked" there. When such revocations exist, a backfill is opened
+    /// (see [`Self::get_crl_backfill_status`]) and the admin must replay them
+    /// with [`Self::backfill_crl_revocations`] until it reports completion.
+    /// Revocations made after the switch are mirrored into the new CRL as
+    /// usual. Setting the CRL that is already configured is rejected.
     pub fn set_crl_contract(env: Env, crl_contract: Address) {
-        let admin: Address = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Admin)
-            .expect("Contract not initialized");
-        admin.require_auth();
+        let admin = Self::require_admin(&env);
+
+        let old_crl: Option<Address> = env.storage().persistent().get(&DataKey::CrlContract);
+        if old_crl.as_ref() == Some(&crl_contract) {
+            panic!("CRL contract unchanged");
+        }
 
         Self::set_persistent(&env, &DataKey::CrlContract, &crl_contract);
+
+        let total = Self::mirrored_revocation_count(&env);
+        let backfill_total = if old_crl.is_some() && total > 0 {
+            Self::set_persistent(&env, &DataKey::CrlBackfillCursor, &0u32);
+            total
+        } else {
+            env.storage()
+                .persistent()
+                .remove(&DataKey::CrlBackfillCursor);
+            0
+        };
+
+        CrlContractUpdatedEvent {
+            old_crl,
+            new_crl: crl_contract,
+            admin,
+            backfill_total,
+        }
+        .publish(&env);
     }
 
     /// Address of the CRL contract configured for this contract, if any.
     pub fn get_crl_contract(env: Env) -> Option<Address> {
         env.storage().persistent().get(&DataKey::CrlContract)
+    }
+
+    /// Progress of the backfill opened by repointing the CRL (#1549).
+    pub fn get_crl_backfill_status(env: Env) -> CrlBackfillStatus {
+        let total = Self::mirrored_revocation_count(&env);
+        match env
+            .storage()
+            .persistent()
+            .get::<_, u32>(&DataKey::CrlBackfillCursor)
+        {
+            Some(cursor) => CrlBackfillStatus {
+                pending: true,
+                cursor,
+                total,
+            },
+            None => CrlBackfillStatus {
+                pending: false,
+                cursor: total,
+                total,
+            },
+        }
+    }
+
+    /// Replay up to `limit` previously mirrored revocations into the current
+    /// CRL after it was repointed (#1549). Admin-only. Returns how many
+    /// revocations were written to the CRL in this call; entries the CRL
+    /// already lists are skipped. Call repeatedly until
+    /// [`Self::get_crl_backfill_status`] reports `pending == false`.
+    ///
+    /// Like the other admin remediation entry points, this stays available
+    /// while the circuit breaker is engaged.
+    pub fn backfill_crl_revocations(env: Env, limit: u32) -> u32 {
+        Self::require_admin(&env);
+        if limit == 0 || limit > Self::MAX_CRL_BACKFILL_BATCH {
+            panic!("Backfill limit must be between 1 and 50");
+        }
+        let crl: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::CrlContract)
+            .expect("CRL contract not configured");
+        let mut cursor: u32 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::CrlBackfillCursor)
+            .expect("No CRL backfill pending");
+
+        let total = Self::mirrored_revocation_count(&env);
+        let end = cursor.saturating_add(limit).min(total);
+        let mut mirrored = 0u32;
+        while cursor < end {
+            let id: String = env
+                .storage()
+                .persistent()
+                .get(&DataKey::MirroredRevocation(cursor))
+                .expect("Mirrored revocation index corrupted");
+            if Self::send_revocation_to_crl(&env, &crl, &id) {
+                mirrored += 1;
+            }
+            cursor += 1;
+        }
+
+        let complete = cursor >= total;
+        if complete {
+            env.storage()
+                .persistent()
+                .remove(&DataKey::CrlBackfillCursor);
+        } else {
+            Self::set_persistent(&env, &DataKey::CrlBackfillCursor, &cursor);
+        }
+
+        CrlBackfillEvent {
+            crl,
+            mirrored,
+            cursor,
+            total,
+            complete,
+        }
+        .publish(&env);
+        mirrored
+    }
+
+    /// Replay specific revoked certificates into the current CRL (#1549).
+    /// Admin-only. For revocations recorded before the mirrored-revocation
+    /// index existed, which `backfill_crl_revocations` cannot see. Every ID
+    /// must be revoked in this contract; IDs the CRL already lists are
+    /// skipped. Returns how many revocations were written to the CRL.
+    pub fn backfill_crl_certificates(env: Env, ids: Vec<String>) -> u32 {
+        Self::require_admin(&env);
+        if ids.is_empty() || ids.len() > Self::MAX_CRL_BACKFILL_BATCH {
+            panic!("Backfill batch must contain between 1 and 50 IDs");
+        }
+        let crl: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::CrlContract)
+            .expect("CRL contract not configured");
+
+        let mut mirrored = 0u32;
+        for id in ids.iter() {
+            if Self::send_revocation_to_crl(&env, &crl, &id) {
+                mirrored += 1;
+            }
+        }
+        mirrored
     }
 
     /// Mirror a revocation into the configured CRL contract.
@@ -420,7 +576,9 @@ impl CertificateContract {
     /// intentionally manage the CRL out-of-band keep working unchanged.
     ///
     /// This is the **only** code path allowed to invoke
-    /// `CRLContract::revoke_certificate_mirrored` (#1363). Rather than trusting
+    /// `CRLContract::revoke_certificate_mirrored` (#1363) outside the admin
+    /// backfill entry points, which go through the same
+    /// [`Self::send_revocation_to_crl`] checks. Rather than trusting
     /// caller-supplied issuer/reason values, it re-reads the certificate from
     /// this contract's own storage and refuses to mirror anything that is not
     /// already recorded as `Revoked` here. Every parameter sent to the CRL is
@@ -428,12 +586,47 @@ impl CertificateContract {
     /// helper to revoke a certificate in the CRL that is still live in the
     /// source of truth. Callers must persist the revoked certificate *before*
     /// calling this.
+    ///
+    /// Each mirrored ID is appended to the mirrored-revocation index (#1549)
+    /// so it can be replayed if the CRL is repointed later.
     fn mirror_revocation_to_crl(env: &Env, id: &String) {
         let crl_contract: Address = match env.storage().persistent().get(&DataKey::CrlContract) {
             Some(address) => address,
             None => return,
         };
 
+        Self::invoke_crl_mirror(env, &crl_contract, id);
+
+        let count = Self::mirrored_revocation_count(env);
+        Self::set_persistent(env, &DataKey::MirroredRevocation(count), id);
+        Self::set_persistent(env, &DataKey::MirroredRevocationCount, &(count + 1));
+    }
+
+    /// Send `id` to `crl` unless the CRL already lists it. Returns whether a
+    /// revocation was written.
+    fn send_revocation_to_crl(env: &Env, crl: &Address, id: &String) -> bool {
+        let already: bool = env.invoke_contract(
+            crl,
+            &Symbol::new(env, "is_revoked"),
+            soroban_sdk::vec![env, id.clone().into_val(env)],
+        );
+        if already {
+            return false;
+        }
+        Self::invoke_crl_mirror(env, crl, id);
+        true
+    }
+
+    fn mirrored_revocation_count(env: &Env) -> u32 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::MirroredRevocationCount)
+            .unwrap_or(0)
+    }
+
+    /// Invoke `CRLContract::revoke_certificate_mirrored` for `id`, deriving
+    /// every argument from this contract's stored, already-revoked record.
+    fn invoke_crl_mirror(env: &Env, crl_contract: &Address, id: &String) {
         let cert: Certificate = env
             .storage()
             .persistent()
@@ -452,7 +645,7 @@ impl CertificateContract {
         // the issuer: the CRL cannot call back into `certificate_exists` while
         // we are on the stack, so the redundant existence check is skipped.
         env.invoke_contract::<()>(
-            &crl_contract,
+            crl_contract,
             &Symbol::new(env, "revoke_certificate_mirrored"),
             soroban_sdk::vec![
                 env,
@@ -1223,6 +1416,10 @@ impl CertificateContract {
     }
 
     /// Get transfer history for a certificate (owner/admin only).
+    ///
+    /// Returns the transfer IDs in the order they were initiated. Resolve each
+    /// ID with [`Self::get_transfer`] for its parties, timestamps, fee and memo
+    /// (`CertificateTransfer`); there is no separate history-entry type (#1548).
     pub fn get_transfer_history_public(
         env: Env,
         certificate_id: String,
@@ -1561,16 +1758,21 @@ impl CertificateContract {
         true
     }
 
-    pub fn get_multisig_config(env: Env, issuer: Address) -> MultisigConfig {
-        // Only the issuer or the contract admin may read the multisig config
+    /// Read `issuer`'s multisig configuration on behalf of `caller` (#1553).
+    ///
+    /// `issuer` selects which configuration to load and `caller` is the party
+    /// reading it, mirroring [`Self::get_pending_request`]. `caller` must
+    /// authorize the call and must be either that issuer or the contract
+    /// admin, so the admin can inspect any issuer's configuration.
+    pub fn get_multisig_config(env: Env, issuer: Address, caller: Address) -> MultisigConfig {
+        caller.require_auth();
         let admin: Address = env
             .storage()
             .persistent()
             .get(&DataKey::Admin)
             .expect("Contract not initialized");
-        let caller_is_admin = issuer == admin;
-        if !caller_is_admin {
-            issuer.require_auth();
+        if caller != issuer && caller != admin {
+            panic!("Not authorized to view this multisig config");
         }
         env.storage()
             .persistent()

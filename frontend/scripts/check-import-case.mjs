@@ -1,179 +1,282 @@
+
 #!/usr/bin/env node
+
 /**
  * Import-casing guard.
  *
- * Why this exists: macOS and Windows check out repositories on case-insensitive
- * filesystems, so `import('./pages/NotFound')` still resolves when the file on
- * disk is `Notfound.tsx`. Linux (every CI runner, every container) is
- * case-sensitive, so the very same specifier fails there — at build time for
- * static imports, and at runtime for `React.lazy` chunks, which is how a
- * casing typo turns into a blank 404 page instead of a build error.
+ * Detects relative import/export specifiers whose casing does not
+ * exactly match the corresponding file or directory on disk.
  *
- * This script resolves every relative import/export specifier that appears in
- * `src/` against the real directory listing using exact string comparison, and
- * exits non-zero listing the offenders. It has no dependencies on purpose so
- * it can run before (or without) `npm ci`.
+ * This prevents imports that work on case-insensitive filesystems
+ * (macOS/Windows) but fail on case-sensitive filesystems (Linux).
  *
- * Scope: relative specifiers only (`./x`, `../x`). Bare package imports and
- * tsconfig `paths` aliases (e.g. `@/x`) are intentionally skipped — they are
- * resolved by the bundler/tsc, not by the filesystem layout this guard checks.
+ * Scope:
+ * - Relative imports: ./ and ../
+ * - Static imports and exports
+ * - Dynamic imports
+ * - CommonJS require()
  *
- * Usage: node scripts/check-import-case.mjs
+ * Bare imports and tsconfig path aliases are intentionally skipped.
+ *
+ * Usage:
+ * node scripts/check-import-case.mjs
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, posix, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const FRONTEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SRC_ROOT = join(FRONTEND_ROOT, "src");
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, posix, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-// Extensions Vite/tsc will resolve for an extension-less specifier, plus the
-// asset kinds imported directly in this project.
+const FRONTEND_ROOT = dirname(fileURLToPath(import.meta.url)).replace(
+  /[\\/]scripts$/,
+  '',
+);
+
+const SRC_ROOT = join(FRONTEND_ROOT, 'src');
+
+// Supported extensions for extension-less imports.
 const EXTENSIONS = [
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".json",
-  ".css",
-  ".scss",
-  ".svg",
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".webp",
-  ".ico",
-  ".html",
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.mts',
+  '.cts',
+  '.json',
+  '.css',
+  '.scss',
+  '.svg',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.html',
 ];
 
-// NodeNext-style specifiers use a `.js` extension that is really a `.ts` file
-// on disk. Map the written extension to the ones it may stand for.
+// Extensions that may resolve to alternative source files.
 const EXTENSION_ALIASES = {
-  ".js": [".js", ".ts", ".tsx"],
-  ".jsx": [".jsx", ".tsx"],
-  ".mjs": [".mjs", ".mts"],
-  ".cjs": [".cjs", ".cts"],
+  '.js': ['.js', '.ts', '.tsx'],
+  '.jsx': ['.jsx', '.tsx'],
+  '.mjs': ['.mjs', '.mts'],
+  '.cjs': ['.cjs', '.cts'],
 };
 
-/** All files under `dir`, as paths relative to SRC_ROOT, POSIX-separated. */
+/**
+ * Returns all files under a directory as POSIX-relative paths.
+ */
 function walk(dir) {
-  const out = [];
-  for (const entry of readdirSync(dir)) {
-    const abs = join(dir, entry);
-    if (statSync(abs).isDirectory()) out.push(...walk(abs));
-    else out.push(relative(SRC_ROOT, abs).split(sep).join("/"));
+  const files = [];
+
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const absolutePath = join(dir, entry.name);
+
+    if (entry.isDirectory()) {
+      files.push(...walk(absolutePath));
+      continue;
+    }
+
+    if (entry.isFile()) {
+      files.push(
+        relative(SRC_ROOT, absolutePath).split(sep).join('/'),
+      );
+    }
   }
-  return out;
+
+  return files;
 }
 
 /**
- * The specifier with any Vite query suffix removed (`./x.css?inline`).
+ * Removes Vite query/hash suffixes from import specifiers.
  */
 function stripQuery(specifier) {
-  const queryAt = specifier.search(/[?#]/);
-  return queryAt === -1 ? specifier : specifier.slice(0, queryAt);
+  const queryIndex = specifier.search(/[?#]/);
+
+  return queryIndex === -1
+    ? specifier
+    : specifier.slice(0, queryIndex);
 }
 
-/** Candidate on-disk paths for `base`, most-exact first. */
+/**
+ * Generates possible filesystem paths for an import.
+ * Exact candidates are checked before alternative extensions.
+ */
 function candidatesFor(base) {
   const candidates = [base];
 
-  const dot = base.lastIndexOf(".");
-  const slash = base.lastIndexOf("/");
-  const hasExtension = dot > slash;
+  const dotIndex = base.lastIndexOf('.');
+  const slashIndex = base.lastIndexOf('/');
+
+  const hasExtension = dotIndex > slashIndex;
+
   if (hasExtension) {
-    const alias = EXTENSION_ALIASES[base.slice(dot)] ?? [];
-    for (const ext of alias) candidates.push(base.slice(0, dot) + ext);
+    const extension = base.slice(dotIndex);
+    const aliases = EXTENSION_ALIASES[extension] ?? [];
+
+    for (const alias of aliases) {
+      candidates.push(base.slice(0, dotIndex) + alias);
+    }
+
     return candidates;
   }
 
-  for (const ext of EXTENSIONS) candidates.push(base + ext);
-  for (const ext of EXTENSIONS) candidates.push(posix.join(base, `index${ext}`));
+  for (const extension of EXTENSIONS) {
+    candidates.push(base + extension);
+  }
+
+  for (const extension of EXTENSIONS) {
+    candidates.push(posix.join(base, `index${extension}`));
+  }
+
   return candidates;
 }
 
 /**
- * Blanks out comments so that prose inside them can never be parsed as an
- * import (a doc comment saying `imports from "../api"` is not code). The
- * `(^|[^:])` guard keeps `https://…` string literals intact.
+ * Removes comments before import detection.
+ * Preserves strings containing URL protocols such as https://.
  */
 function stripComments(source) {
   return source
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/(^|[^:])\/\/[^\n]*/g, "$1 ");
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
 }
 
-// `\b` after `import`/`export` keeps words like "imports"/"exported" out.
+// Matches static imports, exports, dynamic imports and require().
 const IMPORT_RE =
   /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|\b(?:import|require)\s*\(\s*["']([^"']+)["']/g;
 
+/**
+ * Extracts unique import specifiers from source code.
+ */
 function specifiersIn(source) {
-  const found = new Set();
+  const specifiers = new Set();
+
   for (const match of stripComments(source).matchAll(IMPORT_RE)) {
     const specifier = match[1] ?? match[2];
-    if (specifier) found.add(specifier);
+
+    if (specifier) {
+      specifiers.add(specifier);
+    }
   }
-  return found;
+
+  return specifiers;
 }
 
-const files = walk(SRC_ROOT);
-const exactSet = new Set(files);
-const lowerToExact = new Map(files.map((p) => [p.toLowerCase(), p]));
+/**
+ * Main validation process.
+ */
+function checkImportCase() {
+  const files = walk(SRC_ROOT);
 
-const mismatches = [];
-const unresolved = [];
+  const exactPaths = new Set(files);
 
-for (const relPath of files) {
-  if (!/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(relPath)) continue;
+  const lowercasePaths = new Map(
+    files.map((file) => [file.toLowerCase(), file]),
+  );
 
-  const source = readFileSync(join(SRC_ROOT, relPath), "utf8");
+  const mismatches = [];
+  const unresolved = [];
 
-  for (const rawSpecifier of specifiersIn(source)) {
-    if (!rawSpecifier.startsWith(".")) continue; // bare/alias import
+  const sourceExtensions = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
-    const specifier = stripQuery(rawSpecifier);
-    const base = posix.normalize(
-      posix.join(posix.dirname(relPath), specifier),
+  for (const relativePath of files) {
+    if (!sourceExtensions.test(relativePath)) {
+      continue;
+    }
+
+    const absolutePath = join(SRC_ROOT, relativePath);
+    const source = readFileSync(absolutePath, 'utf8');
+
+    for (const rawSpecifier of specifiersIn(source)) {
+      // Ignore package imports and path aliases.
+      if (!rawSpecifier.startsWith('.')) {
+        continue;
+      }
+
+      const specifier = stripQuery(rawSpecifier);
+
+      const base = posix.normalize(
+        posix.join(posix.dirname(relativePath), specifier),
+      );
+
+      const candidates = candidatesFor(base);
+
+      // Exact filesystem match.
+      if (candidates.some((candidate) => exactPaths.has(candidate))) {
+        continue;
+      }
+
+      // Check whether the path exists with different casing.
+      const wrongCase = candidates
+        .map((candidate) => lowercasePaths.get(candidate.toLowerCase()))
+        .find(Boolean);
+
+      if (wrongCase) {
+        mismatches.push({
+          relativePath,
+          specifier,
+          wrongCase,
+        });
+      } else {
+        unresolved.push({
+          relativePath,
+          specifier,
+        });
+      }
+    }
+  }
+
+  // Report casing errors.
+  if (mismatches.length > 0) {
+    console.error(
+      '\nImport casing errors detected (case-sensitive filesystem):\n',
     );
 
-    const candidates = candidatesFor(base);
-    if (candidates.some((c) => exactSet.has(c))) continue;
+    for (const { relativePath, specifier, wrongCase } of mismatches) {
+      console.error(`  src/${relativePath}`);
+      console.error(`    Import: "${specifier}"`);
+      console.error(`    Actual: src/${wrongCase}\n`);
+    }
 
-    // Does the same path exist under a different casing? Then this is exactly
-    // the defect this guard is for.
-    const wrongCase = candidates
-      .map((c) => lowerToExact.get(c.toLowerCase()))
-      .find(Boolean);
-    if (wrongCase) mismatches.push({ relPath, specifier, wrongCase });
-    else unresolved.push({ relPath, specifier });
+    console.error(
+      `${mismatches.length} casing mismatch(es) found.`,
+    );
+
+    console.error(
+      'Fix the import specifier or rename the file to match exactly.\n',
+    );
+
+    return false;
   }
+
+  // Unresolved imports remain warnings, not failures.
+  if (unresolved.length > 0) {
+    console.warn(
+      '\nUnresolved relative imports (verify manually):\n',
+    );
+
+    for (const { relativePath, specifier } of unresolved) {
+      console.warn(`  src/${relativePath} -> "${specifier}"`);
+    }
+
+    console.warn(
+      '\nThese may require resolution through a bundler plugin.\n',
+    );
+  }
+
+  console.log(
+    `Import casing OK: checked ${files.length} files under src/ (0 mismatches).`,
+  );
+
+  return true;
 }
 
-if (mismatches.length > 0) {
-  console.error("Import casing errors (these break on case-sensitive filesystems):");
-  for (const { relPath, specifier, wrongCase } of mismatches) {
-    console.error(`  src/${relPath}`);
-    console.error(`      imports "${specifier}"`);
-    console.error(`      on disk: src/${wrongCase}`);
-  }
-  console.error(
-    `\n${mismatches.length} mismatch(es) found. Fix the specifier or rename the file so they match exactly.`,
-  );
+// Execute the guard.
+try {
+  checkImportCase() || process.exit(1);
+} catch (error) {
+  console.error('\nImport-casing check failed:', error.message);
   process.exit(1);
 }
-
-if (unresolved.length > 0) {
-  // Reported as a warning only: a specifier may be resolved by a tsconfig
-  // alias or a Vite plugin this dependency-free guard cannot see.
-  console.warn("Unresolved relative imports (not matched to a file; verify manually):");
-  for (const { relPath, specifier } of unresolved) {
-    console.warn(`  src/${relPath} -> "${specifier}"`);
-  }
-}
-
-console.log(
-  `Import casing OK: checked ${files.length} files under src/ (${mismatches.length} mismatches).`,
-);

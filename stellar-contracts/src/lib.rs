@@ -1493,6 +1493,13 @@ impl CertificateContract {
         Self::assert_not_paused(&env);
         admin.require_auth();
         multisig_common::validate_signer_vector(&signers, threshold, max_signers);
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::MultisigConfig(issuer.clone()))
+        {
+            panic!("Multisig config already exists for this issuer");
+        }
         Self::set_persistent(
             &env,
             &DataKey::MultisigConfig(issuer.clone()),

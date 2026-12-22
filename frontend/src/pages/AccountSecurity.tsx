@@ -6,6 +6,7 @@ import {
   listSessions,
   revokeAllSessions,
   revokeSession,
+  userApi,
   type AuthSessionDto,
 } from "../api/endpoints";
 
@@ -14,19 +15,41 @@ const messageFrom = (err: unknown, fallback: string) => {
   return message === "An unexpected error occurred" ? fallback : message;
 };
 
+type TwoFactorStatus = "loading" | "enabled" | "disabled" | "unavailable";
+
+const TWO_FACTOR_DISPLAY: Record<
+  TwoFactorStatus,
+  { label: string; className: string }
+> = {
+  loading: {
+    label: "Loading…",
+    className: "text-slate-500 dark:text-slate-400",
+  },
+  enabled: {
+    label: "Enabled",
+    className: "text-green-700 dark:text-green-400",
+  },
+  disabled: {
+    label: "Disabled",
+    className: "text-amber-700 dark:text-amber-400",
+  },
+  unavailable: {
+    label: "Unavailable",
+    className: "text-red-600 dark:text-red-400",
+  },
+};
+
 /**
  * Account security panel (#1184): active sessions + sign out everywhere + 2FA status.
  * Embed under the profile page as a "Security" tab.
  */
-export default function AccountSecurity({
-  twoFactorEnabled = false,
-}: {
-  twoFactorEnabled?: boolean;
-}) {
+export default function AccountSecurity() {
   const [sessions, setSessions] = useState<AuthSessionDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [twoFactorStatus, setTwoFactorStatus] =
+    useState<TwoFactorStatus>("loading");
   const navigate = useNavigate();
   const { clearAuth } = useAuth();
 
@@ -48,6 +71,28 @@ export default function AccountSecurity({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void reload();
   }, [reload]);
+
+  useEffect(() => {
+    let cancelled = false;
+    // The cached session user comes from login/refresh, which does not include
+    // the 2FA flag, so the profile is requested here.
+    userApi
+      .getProfile()
+      .then(({ twoFactorEnabled }) => {
+        if (cancelled) return;
+        if (typeof twoFactorEnabled !== "boolean") {
+          setTwoFactorStatus("unavailable");
+          return;
+        }
+        setTwoFactorStatus(twoFactorEnabled ? "enabled" : "disabled");
+      })
+      .catch(() => {
+        if (!cancelled) setTwoFactorStatus("unavailable");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const onRevoke = async (id: string) => {
     setBusyId(id);
@@ -100,14 +145,8 @@ export default function AccountSecurity({
         </h3>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
           Status:{" "}
-          <span
-            className={
-              twoFactorEnabled
-                ? "text-green-700 dark:text-green-400"
-                : "text-amber-700 dark:text-amber-400"
-            }
-          >
-            {twoFactorEnabled ? "Enabled" : "Disabled"}
+          <span className={TWO_FACTOR_DISPLAY[twoFactorStatus].className}>
+            {TWO_FACTOR_DISPLAY[twoFactorStatus].label}
           </span>
         </p>
       </div>

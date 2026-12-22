@@ -34,13 +34,13 @@ const PRIVATE_RANGES: Array<[string, string]> = [
 ];
 
 // IPv6 reserved ranges
-const PRIVATE_IPV6_RANGES: Array<[bigint, bigint]> = [
+export const PRIVATE_IPV6_RANGES: Array<[bigint, bigint]> = [
   // Loopback: ::1/128
   [0x00000000000000000000000000000001n, 0x00000000000000000000000000000001n],
   // Link-local: fe80::/10
-  [0xfe800000000000000000000000000000n, 0xfebfffffffffffffffffffffffffffffffn],
+  [0xfe800000000000000000000000000000n, 0xfebfffffffffffffffffffffffffffffn],
   // Site-local: fec0::/10
-  [0xfec00000000000000000000000000000n, 0xfeffffffffffffffffffffffffffffffffn],
+  [0xfec00000000000000000000000000000n, 0xfeffffffffffffffffffffffffffffffn],
   // Unique Local Addresses: fc00::/7
   [0xfc000000000000000000000000000000n, 0xfdffffffffffffffffffffffffffffffn],
   // Unspecified address: ::/128

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import { getErrorMessage } from "../api/types";
 import Modal from "./Modal";
 
 interface ScanResult {
@@ -113,7 +114,7 @@ export default function QRScannerModal({
 
       setStatus("scanning");
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = getErrorMessage(err);
       let friendly = "Camera access failed.";
       if (
         msg.includes("Permission") ||

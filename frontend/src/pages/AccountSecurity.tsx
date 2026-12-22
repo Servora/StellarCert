@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { getErrorMessage } from "../api/types";
 import {
   listSessions,
   revokeAllSessions,
@@ -8,6 +9,11 @@ import {
   userApi,
   type AuthSessionDto,
 } from "../api/endpoints";
+
+const messageFrom = (err: unknown, fallback: string) => {
+  const message = getErrorMessage(err);
+  return message === "An unexpected error occurred" ? fallback : message;
+};
 
 type TwoFactorStatus = "loading" | "enabled" | "disabled" | "unavailable";
 
@@ -53,7 +59,7 @@ export default function AccountSecurity() {
     try {
       setSessions(await listSessions());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load sessions");
+      setError(messageFrom(err, "Failed to load sessions"));
     } finally {
       setLoading(false);
     }
@@ -94,7 +100,7 @@ export default function AccountSecurity() {
       await revokeSession(id);
       await reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to revoke session");
+      setError(messageFrom(err, "Failed to revoke session"));
     } finally {
       setBusyId(null);
     }
@@ -118,7 +124,7 @@ export default function AccountSecurity() {
       navigate("/login", { replace: true });
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Failed to sign out everywhere",
+        messageFrom(err, "Failed to sign out everywhere"),
       );
       setBusyId(null);
     }

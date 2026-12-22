@@ -43,9 +43,17 @@ export class CertificateVerificationService {
     return certificate;
   }
 
-  async verifyCertificate(verificationCode: string): Promise<Certificate> {
+  async verifyCertificate(
+    verificationCode: string,
+    verifiedBy = 'public',
+    ipAddress = 'unknown',
+    userAgent = 'unknown',
+  ): Promise<Certificate> {
     try {
       const certificate = await this.findByVerificationCode(verificationCode);
+
+      certificate.addVerificationRecord(verifiedBy, ipAddress, userAgent);
+      await this.certificateRepository.save(certificate);
 
       // Record successful verification
       await this.verificationRepository.save({

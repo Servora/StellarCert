@@ -10,6 +10,7 @@ import { LoggingService } from '../../../common/logging/logging.service';
 describe('DuplicateDetectionService', () => {
   let service: DuplicateDetectionService;
   let repository: Repository<Certificate>;
+  let configService: ConfigService;
 
   const mockCertificate: Certificate = {
     id: 'cert-1',
@@ -27,6 +28,46 @@ describe('DuplicateDetectionService', () => {
   const mockRepository = {
     createQueryBuilder: jest.fn(),
   };
+
+  /** Query builder stub matching the chain used by `applyRule`. */
+  function makeQueryBuilder(certificates: Array<Partial<Certificate>>) {
+    const queryBuilder = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(certificates),
+    };
+    mockRepository.createQueryBuilder.mockReturnValue(queryBuilder);
+    return queryBuilder;
+  }
+
+  function makeConfig(
+    overrides: Partial<DuplicateDetectionConfig['rules'][number]> = {},
+  ): DuplicateDetectionConfig {
+    return {
+      enabled: true,
+      defaultAction: 'warn',
+      rules: [
+        {
+          id: 'test-rule',
+          name: 'Test Rule',
+          description: 'Rule used by the test',
+          enabled: true,
+          action: 'warn',
+          threshold: 0.85,
+          checkFields: ['recipientEmail', 'title', 'issuerId'],
+          fuzzyMatching: true,
+          priority: 10,
+          ...overrides,
+        },
+      ],
+      allowOverride: true,
+      requireAdminApproval: false,
+      logDuplicates: true,
+    };
+  }
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -57,6 +98,7 @@ describe('DuplicateDetectionService', () => {
     repository = module.get<Repository<Certificate>>(
       getRepositoryToken(Certificate),
     );
+    configService = module.get<ConfigService>(ConfigService);
   });
 
   it('should be defined', () => {
@@ -109,13 +151,7 @@ describe('DuplicateDetectionService', () => {
         logDuplicates: true,
       };
 
-      const queryBuilder = {
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        getMany: jest.fn().mockResolvedValue([mockCertificate]),
-      };
-
-      mockRepository.createQueryBuilder.mockReturnValue(queryBuilder);
+      makeQueryBuilder([mockCertificate]);
 
       const result = await service.checkForDuplicates(mockCertificate, config);
 
@@ -153,13 +189,7 @@ describe('DuplicateDetectionService', () => {
         recipientEmail: 'john.doe@examp1e.com', // Typo in domain
       };
 
-      const queryBuilder = {
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        getMany: jest.fn().mockResolvedValue([similarCertificate]),
-      };
-
-      mockRepository.createQueryBuilder.mockReturnValue(queryBuilder);
+      makeQueryBuilder([similarCertificate]);
 
       const result = await service.checkForDuplicates(mockCertificate, config);
 
@@ -197,13 +227,7 @@ describe('DuplicateDetectionService', () => {
         recipientName: 'Jon Doe', // Slight name variation
       };
 
-      const queryBuilder = {
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        getMany: jest.fn().mockResolvedValue([similarCertificate]),
-      };
-
-      mockRepository.createQueryBuilder.mockReturnValue(queryBuilder);
+      makeQueryBuilder([similarCertificate]);
 
       const result = await service.checkForDuplicates(mockCertificate, config);
 
@@ -239,19 +263,134 @@ describe('DuplicateDetectionService', () => {
       // The service constrains the query with `certificate.issuedAt >= cutoffDate`
       // for rules with a timeWindow. The mock repository simulates that the old
       // certificate (issued outside the 30-day window) is excluded by the query.
-      const queryBuilder = {
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        getMany: jest.fn().mockResolvedValue([]),
-      };
-
-      mockRepository.createQueryBuilder.mockReturnValue(queryBuilder);
+      makeQueryBuilder([]);
 
       const result = await service.checkForDuplicates(mockCertificate, config);
 
       // Should not detect duplicates outside time window
       expect(result.isDuplicate).toBe(false);
       expect(result.matches).toHaveLength(0);
+    });
+
+    it('selects only the columns needed for comparison', async () => {
+      const queryBuilder = makeQueryBuilder([]);
+
+      await service.checkForDuplicates(mockCertificate, makeConfig());
+
+      const selected = queryBuilder.select.mock.calls[0][0] as string[];
+      expect(selected).toEqual(
+        expect.arrayContaining([
+          'certificate.id',
+          'certificate.issuerId',
+          'certificate.recipientEmail',
+          'certificate.recipientName',
+          'certificate.title',
+          'certificate.issuedAt',
+        ]),
+      );
+    });
+
+    it('bounds each rule query to the most recent candidates', async () => {
+      const queryBuilder = makeQueryBuilder([]);
+
+      await service.checkForDuplicates(mockCertificate, makeConfig());
+
+      expect(queryBuilder.orderBy).toHaveBeenCalledWith(
+        'certificate.issuedAt',
+        'DESC',
+      );
+      expect(queryBuilder.take).toHaveBeenCalledWith(500);
+    });
+
+    it('honours DUPLICATE_DETECTION_MAX_CANDIDATES for the candidate cap', async () => {
+      (configService.get as jest.Mock).mockImplementation((key: string) =>
+        key === 'DUPLICATE_DETECTION_MAX_CANDIDATES' ? '25' : undefined,
+      );
+      const queryBuilder = makeQueryBuilder([]);
+
+      await service.checkForDuplicates(mockCertificate, makeConfig());
+
+      expect(queryBuilder.take).toHaveBeenCalledWith(25);
+    });
+
+    it('narrows candidates to the issuer when the rule cannot match without issuerId', async () => {
+      const queryBuilder = makeQueryBuilder([]);
+
+      await service.checkForDuplicates(
+        mockCertificate,
+        makeConfig({
+          checkFields: ['recipientEmail', 'title', 'issuerId'],
+          threshold: 0.85,
+        }),
+      );
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        'certificate.issuerId = :issuerId',
+        { issuerId: 'issuer-1' },
+      );
+    });
+
+    it('does not narrow by issuer when a rule can match on other fields alone', async () => {
+      const queryBuilder = makeQueryBuilder([]);
+
+      await service.checkForDuplicates(
+        mockCertificate,
+        makeConfig({
+          checkFields: ['recipientEmail', 'recipientName'],
+          threshold: 0.9,
+        }),
+      );
+
+      expect(queryBuilder.andWhere).not.toHaveBeenCalledWith(
+        'certificate.issuerId = :issuerId',
+        expect.anything(),
+      );
+    });
+
+    it('does not narrow by issuer when the threshold is reachable without it', async () => {
+      const queryBuilder = makeQueryBuilder([]);
+
+      await service.checkForDuplicates(
+        mockCertificate,
+        makeConfig({
+          checkFields: ['recipientEmail', 'title', 'issuerId'],
+          threshold: 0.6,
+        }),
+      );
+
+      expect(queryBuilder.andWhere).not.toHaveBeenCalledWith(
+        'certificate.issuerId = :issuerId',
+        expect.anything(),
+      );
+    });
+
+    it('skips Levenshtein work for candidates that cannot reach the threshold', async () => {
+      const hopeless = {
+        ...mockCertificate,
+        id: 'cert-hopeless',
+        recipientName: 'A',
+      };
+      const plausible = {
+        ...mockCertificate,
+        id: 'cert-plausible',
+        recipientName: 'Jane Doe',
+      };
+      makeQueryBuilder([hopeless, plausible]);
+      const levenshtein = jest.spyOn(service as any, 'levenshteinSimilarity');
+
+      await service.checkForDuplicates(
+        mockCertificate,
+        makeConfig({
+          checkFields: ['recipientName'],
+          threshold: 0.9,
+          fuzzyMatching: true,
+        }),
+      );
+
+      // "John Doe" vs "A" is discarded by the length bound without computing
+      // the distance; "John Doe" vs "Jane Doe" still gets an exact computation
+      // (0.75, below the threshold, so no further match-type work).
+      expect(levenshtein).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -341,6 +480,18 @@ describe('DuplicateDetectionService', () => {
 
       const emptyMatch = serviceInstance.levenshteinSimilarity('', 'test');
       expect(emptyMatch).toBe(0);
+    });
+
+    it('computes exact, symmetric distances with bounded memory', () => {
+      const serviceInstance = service as any;
+
+      // Classic kitten -> sitting example: distance 3 out of 7 characters.
+      expect(
+        serviceInstance.levenshteinSimilarity('kitten', 'sitting'),
+      ).toBeCloseTo(1 - 3 / 7);
+      expect(
+        serviceInstance.levenshteinSimilarity('sitting', 'kitten'),
+      ).toBeCloseTo(1 - 3 / 7);
     });
 
     it('should handle email fuzzy matching', () => {

@@ -13,6 +13,19 @@ import {
 } from '../interfaces/duplicate-detection.interface';
 import { LoggingService } from '../../../common/logging/logging.service';
 
+/** Columns the duplicate checks actually read from each candidate row. */
+const CANDIDATE_COLUMNS = [
+  'certificate.id',
+  'certificate.issuerId',
+  'certificate.recipientEmail',
+  'certificate.recipientName',
+  'certificate.title',
+  'certificate.issuedAt',
+];
+
+/** Default hard cap on candidates loaded per rule when none is configured. */
+const DEFAULT_MAX_CANDIDATES = 500;
+
 @Injectable()
 export class DuplicateDetectionService {
   constructor(
@@ -108,12 +121,27 @@ export class DuplicateDetectionService {
     return effectiveConfig;
   }
 
+  /**
+   * Hard cap on how many certificate rows a single rule evaluation will load
+   * and compare. Configurable via `DUPLICATE_DETECTION_MAX_CANDIDATES`.
+   */
+  private get maxCandidatesPerRule(): number {
+    const configured = Number(
+      this.configService.get('DUPLICATE_DETECTION_MAX_CANDIDATES'),
+    );
+    return Number.isFinite(configured) && configured > 0
+      ? Math.floor(configured)
+      : DEFAULT_MAX_CANDIDATES;
+  }
+
   private async applyRule(
     certificateData: Partial<Certificate>,
     rule: DuplicateRule,
   ): Promise<DuplicateMatch[]> {
+    const checkFields = rule.checkFields;
     const queryBuilder = this.certificateRepository
       .createQueryBuilder('certificate')
+      .select(CANDIDATE_COLUMNS)
       .where('certificate.status != :status', { status: 'revoked' });
 
     if (rule.timeWindow) {
@@ -124,7 +152,26 @@ export class DuplicateDetectionService {
       });
     }
 
-    const certificates = await queryBuilder.getMany();
+    // Narrow to the issuer when the rule provably cannot reach its threshold
+    // without issuerId matching: with n checked fields the best average when
+    // issuerId scores 0 is (n - 1) / n. issuerId is an indexed column, so this
+    // keeps the scan proportional to one issuer's certificates instead of the
+    // whole table.
+    if (
+      certificateData.issuerId &&
+      checkFields.includes('issuerId') &&
+      rule.threshold > (checkFields.length - 1) / checkFields.length
+    ) {
+      queryBuilder.andWhere('certificate.issuerId = :issuerId', {
+        issuerId: certificateData.issuerId,
+      });
+    }
+
+    // Bound the work: most recent candidates first, never the whole table.
+    const certificates = await queryBuilder
+      .orderBy('certificate.issuedAt', 'DESC')
+      .take(this.maxCandidatesPerRule)
+      .getMany();
     const matches: DuplicateMatch[] = [];
 
     for (const cert of certificates) {
@@ -158,33 +205,74 @@ export class DuplicateDetectionService {
   ): number {
     let totalScore = 0;
     let fieldCount = 0;
+    const fuzzyPairs: Array<{ newValue: string; existingValue: string }> = [];
 
     for (const field of rule.checkFields) {
       const newValue = newData[field];
       const existingValue = existingCert[field];
 
       if (newValue && existingValue) {
-        let fieldScore = 0;
-
+        fieldCount++;
         if (rule.fuzzyMatching) {
-          fieldScore = this.fuzzyMatch(
-            newValue.toString(),
-            existingValue.toString(),
-          );
+          fuzzyPairs.push({
+            newValue: newValue.toString(),
+            existingValue: existingValue.toString(),
+          });
         } else {
-          fieldScore =
+          totalScore +=
             newValue.toString().toLowerCase() ===
             existingValue.toString().toLowerCase()
               ? 1
               : 0;
         }
-
-        totalScore += fieldScore;
-        fieldCount++;
       }
     }
 
-    return fieldCount > 0 ? totalScore / fieldCount : 0;
+    if (fieldCount === 0) return 0;
+
+    // Cheap optimistic bound before any Levenshtein work: the best possible
+    // average score for the fuzzy fields. When even that cannot reach the
+    // rule threshold the candidate is discarded without running the O(n*m)
+    // distance computations.
+    const optimisticTotal = fuzzyPairs.reduce(
+      (sum, pair) =>
+        sum + this.fuzzyMatchUpperBound(pair.newValue, pair.existingValue),
+      totalScore,
+    );
+    if (optimisticTotal / fieldCount < rule.threshold) return 0;
+
+    for (const pair of fuzzyPairs) {
+      totalScore += this.fuzzyMatch(pair.newValue, pair.existingValue);
+    }
+
+    return totalScore / fieldCount;
+  }
+
+  /**
+   * Upper bound of {@link fuzzyMatch} without running Levenshtein:
+   * similarity can never exceed `1 - lengthDifference / maxLength`.
+   */
+  private fuzzyMatchUpperBound(str1: string, str2: string): number {
+    const s1 = str1.toLowerCase().trim();
+    const s2 = str2.toLowerCase().trim();
+
+    if (s1 === s2) return 1;
+
+    if (s1.includes('@') && s2.includes('@')) {
+      const email1 = s1.split('@');
+      const email2 = s2.split('@');
+      if (email1[1] === email2[1]) {
+        return this.levenshteinUpperBound(email1[0], email2[0]) * 0.8 + 0.2;
+      }
+    }
+
+    return this.levenshteinUpperBound(s1, s2);
+  }
+
+  private levenshteinUpperBound(str1: string, str2: string): number {
+    const maxLength = Math.max(str1.length, str2.length);
+    if (maxLength === 0) return 1;
+    return 1 - Math.abs(str1.length - str2.length) / maxLength;
   }
 
   private fuzzyMatch(str1: string, str2: string): number {
@@ -218,38 +306,37 @@ export class DuplicateDetectionService {
   }
 
   private levenshteinSimilarity(str1: string, str2: string): number {
-    const matrix: number[][] = [];
     const len1 = str1.length;
     const len2 = str2.length;
 
     if (len1 === 0) return len2 === 0 ? 1 : 0;
     if (len2 === 0) return 0;
 
+    // Two-row dynamic programming keeps memory at O(min(len1, len2))
+    // instead of allocating the full len1 x len2 matrix.
+    let previous = new Array<number>(len2 + 1);
+    let current = new Array<number>(len2 + 1);
+
     for (let i = 0; i <= len2; i++) {
-      matrix[i] = [i];
+      previous[i] = i;
     }
 
-    for (let j = 0; j <= len1; j++) {
-      matrix[0][j] = j;
-    }
-
-    for (let i = 1; i <= len2; i++) {
-      for (let j = 1; j <= len1; j++) {
-        if (str2.charAt(i - 1) === str1.charAt(j - 1)) {
-          matrix[i][j] = matrix[i - 1][j - 1];
-        } else {
-          matrix[i][j] = Math.min(
-            matrix[i - 1][j - 1] + 1,
-            matrix[i][j - 1] + 1,
-            matrix[i - 1][j] + 1,
-          );
-        }
+    for (let j = 1; j <= len1; j++) {
+      current[0] = j;
+      for (let i = 1; i <= len2; i++) {
+        const cost = str2.charAt(i - 1) === str1.charAt(j - 1) ? 0 : 1;
+        current[i] = Math.min(
+          previous[i - 1] + cost,
+          current[i - 1] + 1,
+          previous[i] + 1,
+        );
       }
+      [previous, current] = [current, previous];
     }
 
-    const distance = matrix[len2][len1];
+    const distance = previous[len2];
     const maxLength = Math.max(len1, len2);
-    return maxLength === 0 ? 1 : 1 - distance / maxLength;
+    return 1 - distance / maxLength;
   }
 
   private getMatchType(

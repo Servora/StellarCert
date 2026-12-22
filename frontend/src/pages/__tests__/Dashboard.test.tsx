@@ -71,7 +71,7 @@ describe("Dashboard role views", () => {
         title: "Blockchain Fundamentals",
         recipientName: "Alice Johnson",
         issuerName: "StellarCert Academy",
-        issuedDate: new Date().toISOString(),
+        issueDate: new Date().toISOString(),
       },
     });
   });

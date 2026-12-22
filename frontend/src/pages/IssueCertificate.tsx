@@ -134,7 +134,7 @@ const IssueCertificate = () => {
     <div className="max-w-4xl mx-auto">
       <div className="flex items-center gap-4 mb-8">
         <Award className="w-10 h-10 text-blue-600" />
-        <h1 className="text-3xl font-bold">Issue Certificate</h1>
+        <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Issue Certificate</h1>
       </div>
       {successId && (
         <div className="mb-6 flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 dark:bg-green-900/20 dark:border-green-800 p-4">
@@ -146,22 +146,22 @@ const IssueCertificate = () => {
           </div>
         </div>
       )}
-      <div className="bg-white rounded-lg shadow-md p-6">
+      <div className="bg-white rounded-lg shadow-md p-6 dark:bg-slate-900 dark:border dark:border-slate-700">
         <form onSubmit={handleOpenPreview} className="space-y-6">
           {/* Certificate Template - single instance with loading/error guards */}
           <div>
-            <label htmlFor="template" className="block text-sm font-medium text-gray-700 mb-1">
+            <label htmlFor="template" className="block text-sm font-medium text-gray-700 mb-1 dark:text-slate-300">
               <div className="flex items-center gap-2"><Layout className="w-4 h-4" />Certificate Template</div>
             </label>
             {templatesLoading ? (
-              <div className="w-full px-4 py-2 border rounded-md bg-gray-50 text-gray-400 text-sm">Loading templates…</div>
+              <div className="w-full px-4 py-2 border rounded-md bg-gray-50 text-gray-400 text-sm dark:bg-slate-800 dark:text-slate-500 dark:border-slate-600">Loading templates…</div>
             ) : templatesError ? (
-              <div className="flex items-center gap-2 text-red-600 text-sm mt-1">
+              <div className="flex items-center gap-2 text-red-600 text-sm mt-1 dark:text-red-400">
                 <XCircle className="w-4 h-4 flex-shrink-0" /><span>{templatesError}</span>
               </div>
             ) : (
               <select id="template" value={formData.templateId} onChange={e => setFormData(prev => ({ ...prev, templateId: e.target.value }))}
-                className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500 bg-white" required>
+                className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-slate-800 dark:border-slate-600 dark:text-white" required>
                 <option value="" disabled>Select a template</option>
                 {templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
@@ -170,52 +170,52 @@ const IssueCertificate = () => {
 
           {/* Recipient Name - added to fix missing input (#447) */}
           <div>
-            <label htmlFor="recipientName" className="block text-sm font-medium text-gray-700 mb-1">Recipient Name</label>
+            <label htmlFor="recipientName" className="block text-sm font-medium text-gray-700 mb-1 dark:text-slate-300">Recipient Name</label>
             <input id="recipientName" type="text" value={formData.recipientName}
               onChange={e => setFormData(prev => ({ ...prev, recipientName: e.target.value }))}
-              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500" required />
+              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500 dark:bg-slate-800 dark:border-slate-600 dark:text-white" required />
           </div>
 
           <div>
-            <label htmlFor="recipientEmail" className="block text-sm font-medium text-gray-700 mb-1">Recipient Email</label>
+            <label htmlFor="recipientEmail" className="block text-sm font-medium text-gray-700 mb-1 dark:text-slate-300">Recipient Email</label>
             <input id="recipientEmail" type="email" value={formData.recipientEmail}
               onChange={e => setFormData(prev => ({ ...prev, recipientEmail: e.target.value }))}
-              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500" required />
+              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500 dark:bg-slate-800 dark:border-slate-600 dark:text-white" required />
           </div>
           <div>
-            <label htmlFor="issuerName" className="block text-sm font-medium text-gray-700 mb-1">Issuer Name</label>
+            <label htmlFor="issuerName" className="block text-sm font-medium text-gray-700 mb-1 dark:text-slate-300">Issuer Name</label>
             <input id="issuerName" type="text" value={issuerName} readOnly
               className="w-full rounded-md border bg-gray-50 px-4 py-2 text-gray-700 focus:ring-blue-500 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200" />
             <p className="mt-1 text-xs text-gray-500 dark:text-slate-400">Linked to your authenticated account profile.</p>
           </div>
           <div>
-            <label htmlFor="courseName" className="block text-sm font-medium text-gray-700 mb-1">Course Name</label>
+            <label htmlFor="courseName" className="block text-sm font-medium text-gray-700 mb-1 dark:text-slate-300">Course Name</label>
             <input id="courseName" type="text" value={formData.courseName}
               onChange={e => setFormData(prev => ({ ...prev, courseName: e.target.value }))}
-              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500" required />
+              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500 dark:bg-slate-800 dark:border-slate-600 dark:text-white" required />
           </div>
           <div>
-            <label htmlFor="grade" className="block text-sm font-medium text-gray-700 mb-1">Grade / Achievement Level</label>
+            <label htmlFor="grade" className="block text-sm font-medium text-gray-700 mb-1 dark:text-slate-300">Grade / Achievement Level</label>
             <select id="grade" value={formData.grade} onChange={e => setFormData(prev => ({ ...prev, grade: e.target.value }))}
-              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500 bg-white" required>
+              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-slate-800 dark:border-slate-600 dark:text-white" required>
               <option value="" disabled>Select a grade</option>
               {GRADE_OPTIONS.map(g => <option key={g} value={g}>{g}</option>)}
             </select>
           </div>
           <div>
-            <label htmlFor="issueDate" className="block text-sm font-medium text-gray-700 mb-1">Issue Date</label>
+            <label htmlFor="issueDate" className="block text-sm font-medium text-gray-700 mb-1 dark:text-slate-300">Issue Date</label>
             <input id="issueDate" type="date" value={formData.issueDate}
               onChange={e => setFormData(prev => ({ ...prev, issueDate: e.target.value }))}
-              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500" required />
+              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500 dark:bg-slate-800 dark:border-slate-600 dark:text-white" required />
           </div>
           <div>
-            <label htmlFor="expiryDate" className="block text-sm font-medium text-gray-700 mb-1">Expiry Date (Optional)</label>
+            <label htmlFor="expiryDate" className="block text-sm font-medium text-gray-700 mb-1 dark:text-slate-300">Expiry Date (Optional)</label>
             <input id="expiryDate" type="date" value={formData.expiryDate}
               onChange={e => setFormData(prev => ({ ...prev, expiryDate: e.target.value }))}
-              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500" />
+              className="w-full px-4 py-2 border rounded-md focus:ring-blue-500 focus:border-blue-500 dark:bg-slate-800 dark:border-slate-600 dark:text-white" />
           </div>
           {error && (
-            <div className="flex items-center gap-2 text-red-600 mb-4">
+            <div className="flex items-center gap-2 text-red-600 mb-4 dark:text-red-400">
               <XCircle className="w-5 h-5" /><p>{error}</p>
             </div>
           )}
@@ -226,9 +226,9 @@ const IssueCertificate = () => {
           </div>
         </form>
         {formData.issueDate && (
-          <div className="mt-6 rounded-lg border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900">
+          <div className="mt-6 rounded-lg border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-200">
             <p className="font-medium">Preview before issuance</p>
-            <p className="mt-2 text-blue-700">Current draft issue date: {formatPreviewDate(formData.issueDate)}</p>
+            <p className="mt-2 text-blue-700 dark:text-blue-300">Current draft issue date: {formatPreviewDate(formData.issueDate)}</p>
           </div>
         )}
       </div>

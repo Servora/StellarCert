@@ -19,6 +19,14 @@ import {
   useUserProfileQuery,
 } from "../api/queries";
 
+/** "Last Login" text that never renders "Invalid Date": placeholder while loading or when unknown. */
+function formatLastLogin(value: string | undefined, isLoading: boolean): string {
+  if (isLoading) return "Loading…";
+  if (!value) return "Never";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleDateString();
+}
+
 const MAX_PROFILE_PICTURE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_PROFILE_PICTURE_TYPES = [
   "image/jpeg",
@@ -570,7 +578,7 @@ const IssuerProfile = () => {
                     Last Login
                   </span>
                   <span className="text-sm text-gray-500 dark:text-slate-500">
-                    {new Date(stats.lastLogin).toLocaleDateString()}
+                    {formatLastLogin(stats.lastLogin, statsQuery.isPending)}
                   </span>
                 </div>
               </div>

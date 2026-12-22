@@ -532,7 +532,7 @@ export type VerifierLookupResult = {
     title?: string;
     recipientName?: string;
     issuerName?: string;
-    issuedDate?: string;
+    issueDate?: string;
     expiryDate?: string;
     credentialHash?: string;
   };

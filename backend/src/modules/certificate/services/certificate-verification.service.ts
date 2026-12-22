@@ -73,7 +73,18 @@ export class CertificateVerificationService {
       return certificate;
     } catch (error) {
       if (error instanceof NotFoundException) {
-        // Option: Record failed verification in DB too
+        try {
+          await this.verificationRepository.save({
+            certificate: null,
+            success: false,
+            verifiedAt: new Date(),
+          });
+        } catch (persistError) {
+          this.logger.error(
+            `Failed to persist failed verification attempt for code: ${verificationCode}`,
+            persistError instanceof Error ? persistError.stack : undefined,
+          );
+        }
         this.logger.warn(
           `Failed verification attempt with code: ${verificationCode}`,
         );

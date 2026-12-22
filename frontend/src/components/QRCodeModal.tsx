@@ -101,7 +101,16 @@ export default function QRCodeModal({
 
   return (
     <>
-
+      <style>{`
+        @keyframes fadeIn {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        @keyframes slideUp {
+          from { opacity: 0; transform: translateY(20px) scale(0.97); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+      `}</style>
       <Modal
         isOpen={isOpen}
         onClose={onClose}

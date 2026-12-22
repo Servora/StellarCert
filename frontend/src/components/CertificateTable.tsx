@@ -1181,9 +1181,6 @@ const CertificateTable = ({ onError, onSuccess }: CertificateTableProps) => {
             : "Transfer ownership of this certificate to a new recipient. The new owner will need to approve the transfer."}
         </p>
         <div className="space-y-4">
-          {isFreezingExpired && (
-            <p role="alert" className="text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md p-2.5">This certificate is expired and cannot be frozen.</p>
-          )}
           <div>
             <label
               htmlFor="transfer-owner-name"

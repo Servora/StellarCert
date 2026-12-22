@@ -477,7 +477,7 @@ const IssuerProfile = () => {
                     className="px-3 py-2 bg-gray-100 border border-l-0 border-gray-300 rounded-r-md text-gray-600 hover:bg-gray-200 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
                     onClick={() => {
                       // Generate new key pair logic would go here
-                      alert("Key generation feature coming soon");
+                      setSuccess("Key generation feature coming soon.");
                     }}
                   >
                     <Shield className="h-4 w-4" />

@@ -22,7 +22,7 @@ import {
   certificateApi,
   getCertificatePdfUrl,
 } from "../api";
-import { UserRole, User } from "../api/types";
+import { UserRole, User, getErrorMessage } from "../api/types";
 import {
   useMyCertificatesQuery,
   usePendingTransfersQuery,
@@ -156,9 +156,11 @@ const CertificateWallet = () => {
   };
 
   // ✅ SHARE LOGIC
+  // The public verify endpoint looks certificates up by verificationCode, not
+  // by serial number. A URL built from the serial can never resolve (#1502).
   const getVerificationUrl = (cert: Certificate) => {
-    const serial = cert.serialNumber || cert.id;
-    return `${window.location.origin}/verify?serial=${encodeURIComponent(serial)}`;
+    const code = cert.verificationCode || cert.serialNumber || cert.id;
+    return `${window.location.origin}/verify?code=${encodeURIComponent(code)}`;
   };
 
   const handleShare = async (cert: Certificate) => {
@@ -178,7 +180,11 @@ const CertificateWallet = () => {
           url,
         });
       } catch (err) {
-        if (err instanceof Error && err.name !== "AbortError") {
+        if (
+      (err instanceof Error ||
+        (typeof err === "object" && err !== null && "message" in err)) &&
+      (err as { name?: string }).name !== "AbortError"
+    ) {
           await copyToClipboard();
         }
       }
@@ -234,7 +240,8 @@ const CertificateWallet = () => {
       }
     } catch (err: unknown) {
       console.error(err);
-      const message = err instanceof Error ? err.message : "Unknown error";
+      const raw = getErrorMessage(err);
+      const message = raw === "An unexpected error occurred" ? "Unknown error" : raw;
 
       // Provide more helpful error messages
       let userFriendlyMessage = message;

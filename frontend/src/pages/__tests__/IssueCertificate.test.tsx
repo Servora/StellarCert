@@ -67,6 +67,8 @@ describe('IssueCertificate', () => {
       const templateSelect = screen.getByLabelText(/Certificate Template/i);
       expect(templateSelect).toHaveValue('template-default');
     });
+    expect(screen.getByLabelText('Issuer Name')).toHaveValue('Amina Stone');
+    expect(screen.getByLabelText('Issuer Name')).toHaveAttribute('readonly');
     expect(
       screen.getByRole('option', { name: 'Classic Gold' }),
     ).toBeInTheDocument();

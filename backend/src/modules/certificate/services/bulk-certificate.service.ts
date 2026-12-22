@@ -78,6 +78,9 @@ export class BulkCertificateService {
       overrideReason?: string;
     }> = [];
 
+    const effectiveDuplicateConfig =
+      dto.duplicateConfig ?? defaultDuplicateDetectionConfig;
+
     let duplicateHits = 0;
     let blockedRows = 0;
     let warningRows = 0;
@@ -196,7 +199,7 @@ export class BulkCertificateService {
         const dupCheck =
           await this.duplicateDetectionService.checkForDuplicates(
             issueDto as any,
-            defaultDuplicateDetectionConfig,
+            effectiveDuplicateConfig,
           );
         if (dupCheck.isDuplicate) {
           duplicateHits++;

@@ -31,17 +31,6 @@ A comprehensive, production-ready common module for the StellarWave backend. Pro
 
 ### 🛠️ Utilities & Helpers
 
-#### Validation Utils
-```typescript
-import { ValidationUtils } from '@common/utils';
-
-ValidationUtils.isStellarAddress('GXXXX...');
-ValidationUtils.isValidEmail('user@example.com');
-ValidationUtils.isFutureDate(new Date());
-ValidationUtils.hasExpired(expiryDate);
-ValidationUtils.isStrongPassword('MyPass123!@#');
-```
-
 #### Crypto Utils
 ```typescript
 import { CryptoUtils } from '@common/utils';
@@ -271,12 +260,8 @@ describe('JwtAuthGuard', () => {
 
 ## Migration Guide
 
-### From Old Filter to New Exception System
+### Exception System
 ```typescript
-// Old
-import { HttpExceptionFilter } from '@common/filters';
-
-// New
 import { GlobalExceptionFilter } from '@common/exceptions';
 ```
 

@@ -1,6 +1,7 @@
 import { vi } from 'vitest';
 import * as endpoints from './endpoints';
 import { tokenStorage } from './tokens';
+import { ApiError } from './types';
 
 describe('frontend api endpoints', () => {
   it('does not expose a runtime toggleDummyData helper', () => {
@@ -30,6 +31,31 @@ describe('frontend api endpoints', () => {
       type: 'verify',
       description: 'Verified certificate',
     });
+  });
+
+  it('throws a real ApiError carrying the backend message on HTTP errors', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      statusText: 'Bad Request',
+      json: async () => ({
+        message: 'Invalid confirmation code',
+        statusCode: 400,
+        error: 'Bad Request',
+      }),
+    }) as unknown as typeof global.fetch;
+
+    let thrown: unknown;
+    try {
+      await endpoints.apiClient('/certificate-transfers/approve');
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(Error);
+    expect(thrown).toBeInstanceOf(ApiError);
+    expect((thrown as ApiError).message).toBe('Invalid confirmation code');
+    expect((thrown as ApiError).statusCode).toBe(400);
   });
 
   it('uses the refreshed access token when retrying after a 401', async () => {

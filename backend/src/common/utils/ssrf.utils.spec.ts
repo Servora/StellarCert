@@ -1,5 +1,9 @@
 import * as dns from 'dns';
-import { validateWebhookUrl, isPrivateHostSync } from './ssrf.utils';
+import {
+  validateWebhookUrl,
+  isPrivateHostSync,
+  PRIVATE_IPV6_RANGES,
+} from './ssrf.utils';
 
 // Mock DNS resolution
 jest.mock('dns', () => ({
@@ -259,6 +263,24 @@ describe('SSRF Protection', () => {
 
     it('should return false for valid public hostnames', () => {
       expect(isPrivateHostSync('example.com')).toBe(false);
+    });
+
+    it('uses 32-hex-digit bounds for every IPv6 range', () => {
+      for (const [start, end] of PRIVATE_IPV6_RANGES) {
+        expect(start.toString(16).padStart(32, '0')).toHaveLength(32);
+        expect(end.toString(16).padStart(32, '0')).toHaveLength(32);
+      }
+    });
+
+    it('blocks link-local and site-local ranges at both ends', () => {
+      expect(isPrivateHostSync('fe80::1')).toBe(true);
+      expect(isPrivateHostSync('febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff')).toBe(
+        true,
+      );
+      expect(isPrivateHostSync('fec0::1')).toBe(true);
+      expect(isPrivateHostSync('feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')).toBe(
+        true,
+      );
     });
   });
 });

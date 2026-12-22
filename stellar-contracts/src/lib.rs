@@ -948,6 +948,12 @@ impl CertificateContract {
             panic!("Issuer does not match original certificate");
         }
 
+        // Only Active certificates may be reissued. Suspended/Frozen/Revoked
+        // originals must not mint a fresh Active child (#1538).
+        if original_cert.status != CertificateStatus::Active {
+            panic!("Only Active certificates can be reissued");
+        }
+
         // Check new ID doesn't exist
         if env
             .storage()
@@ -1548,7 +1554,10 @@ impl CertificateContract {
             config.max_signers,
         );
 
-        Self::set_persistent(&env, &DataKey::MultisigConfig(issuer), &config);
+        Self::set_persistent(&env, &DataKey::MultisigConfig(issuer.clone()), &config);
+        // Drop approvals from addresses no longer in the signer set so a
+        // reduced threshold cannot be satisfied by stale votes (#1536).
+        Self::scrub_pending_request_approvals(&env, &issuer, &config.signers);
     }
 
     pub fn update_issuer_admin(env: Env, issuer: Address, new_admin: Address) {
@@ -1666,7 +1675,14 @@ impl CertificateContract {
 
         request.approvals.push_back(approver);
 
-        if request.approvals.len() >= config.threshold {
+        // Only approvals from the current signer set count (#1536).
+        let mut valid = 0u32;
+        for a in request.approvals.iter() {
+            if config.signers.contains(&a) {
+                valid += 1;
+            }
+        }
+        if valid >= config.threshold {
             request.status = RequestStatus::Approved;
         }
 
@@ -2101,6 +2117,41 @@ impl CertificateContract {
             page: pagination.page,
             limit: pagination.limit,
             has_next: end < total,
+        }
+    }
+
+
+    /// Remove approvals on pending requests for `issuer` that are not in
+    /// `current_signers`. Does not auto-approve; threshold is re-checked on
+    /// the next `approve_request`.
+    fn scrub_pending_request_approvals(
+        env: &Env,
+        issuer: &Address,
+        current_signers: &soroban_sdk::Vec<Address>,
+    ) {
+        let request_ids = Self::get_request_ids(env, DataKey::IssuerRequestIds(issuer.clone()));
+        for request_id in request_ids.iter() {
+            let key = DataKey::PendingRequest(request_id.clone());
+            let Some(mut request) = env
+                .storage()
+                .persistent()
+                .get::<_, PendingRequest>(&key)
+            else {
+                continue;
+            };
+            if request.status != RequestStatus::Pending {
+                continue;
+            }
+            let mut kept = soroban_sdk::Vec::<Address>::new(env);
+            for approver in request.approvals.iter() {
+                if current_signers.contains(&approver) {
+                    kept.push_back(approver);
+                }
+            }
+            if kept.len() != request.approvals.len() {
+                request.approvals = kept;
+                Self::set_persistent(env, &key, &request);
+            }
         }
     }
 

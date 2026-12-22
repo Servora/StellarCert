@@ -435,7 +435,7 @@ fn multisig_pause_blocks_mutations() {
         .try_init_multisig_config(&other_issuer, &1, &signers, &5, &admin)
         .is_err());
     // Reads still work.
-    assert_eq!(client.get_multisig_config(&issuer).threshold, 1);
+    assert_eq!(client.get_multisig_config(&issuer, &issuer).threshold, 1);
 
     client.unpause();
     assert!(!client.is_paused());

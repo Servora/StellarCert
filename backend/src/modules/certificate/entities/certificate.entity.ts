@@ -113,6 +113,11 @@ export class Certificate {
   @Index()
   stellarTransactionHash?: string;
 
+  /** Stable key used to make bulk-issuance retries safe to replay. */
+  @Column({ nullable: true, unique: true })
+  @Index()
+  idempotencyKey?: string;
+
   @Column({ type: 'text', nullable: true })
   stellarMemo?: string;
 

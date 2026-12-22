@@ -96,8 +96,24 @@ export class CertificateService {
     overrideReason?: string,
     ipAddress = 'unknown',
     userAgent = 'unknown',
+    idempotencyKey?: string,
   ): Promise<Certificate> {
     this.assertExpiryIsValid(dto.expiresAt);
+
+    // A retried bulk row reuses its idempotency key. Returning the certificate
+    // created by the earlier attempt makes the write safe to replay even when
+    // the worker crashed after commit but before it saved its checkpoint.
+    if (idempotencyKey) {
+      const existing = await this.certificateRepository.findOne({
+        where: { idempotencyKey },
+      });
+      if (existing) {
+        this.logger.log(
+          `Certificate ${existing.id}: reusing certificate for idempotency key`,
+        );
+        return existing;
+      }
+    }
 
     // Look up recipientId from email if not provided
     let recipientId = dto.recipientId;
@@ -166,6 +182,7 @@ export class CertificateService {
         expiresAt: dto.expiresAt || this.calculateDefaultExpiry(),
         verificationCode,
         isDuplicate: false,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
       });
       // TypeORM quirk: dual @Column()/@ManyToOne() on same column name — set issuerId directly
       if (dto.issuerId) {
@@ -304,6 +321,16 @@ export class CertificateService {
       // original error and leave callers with a misleading failure.
       if (queryRunner.isTransactionActive) {
         await queryRunner.rollbackTransaction();
+      }
+      // Two concurrent attempts with the same key raced past the pre-check;
+      // the unique constraint lets the loser reuse the winner's certificate.
+      if (idempotencyKey && error?.code === '23505') {
+        const existing = await this.certificateRepository.findOne({
+          where: { idempotencyKey },
+        });
+        if (existing) {
+          return existing;
+        }
       }
       this.logger.error(
         `Failed to create certificate: ${error.message}`,
@@ -1286,6 +1313,7 @@ export class CertificateService {
     userId: string,
     ipAddress: string,
     userAgent: string,
+    idempotencyKey?: string,
   ): Promise<Certificate> {
     const issuer = await this.userRepository.findOne({
       where: { id: userId },
@@ -1307,13 +1335,24 @@ export class CertificateService {
       issuerId: userId,
       issuerName,
     } as CreateCertificateDto;
-    return this.create(
-      dtoWithUserIdentity,
-      (dto as any).duplicateConfig,
-      (dto as any).overrideReason,
-      ipAddress,
-      userAgent,
-    );
+    const duplicateConfig = (dto as any).duplicateConfig;
+    const overrideReason = (dto as any).overrideReason;
+    return idempotencyKey
+      ? this.create(
+          dtoWithUserIdentity,
+          duplicateConfig,
+          overrideReason,
+          ipAddress,
+          userAgent,
+          idempotencyKey,
+        )
+      : this.create(
+          dtoWithUserIdentity,
+          duplicateConfig,
+          overrideReason,
+          ipAddress,
+          userAgent,
+        );
   }
 
   /**

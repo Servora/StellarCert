@@ -670,5 +670,53 @@ export class ContractEventIndexerService {
       { certificateId: cert.id, status: TransferStatus.PENDING },
       { status: TransferStatus.APPROVED },
     );
+
+    // Fire webhook event
+    await this.dispatchWebhook(
+      WebhookEvent.CERTIFICATE_TRANSFERRED,
+      cert.issuerId,
+      {
+        id: certificateId,
+        status: TransferStatus.APPROVED,
+        owner: toOwner,
+        transactionHash: event.txHash,
+        source: 'chain',
+      },
+    );
+
+    // Send notifications to issuer and new owner
+    const recipientUserId = await this.resolveRecipientUserId(cert);
+    if (cert.issuerId) {
+      await this.sendNotification(
+        cert.issuerId,
+        NotificationType.SUCCESS,
+        'Certificate Transfer Completed',
+        `Certificate "${cert.title}" transfer has been completed on-chain.`,
+      );
+    }
+    if (recipientUserId && recipientUserId !== cert.issuerId) {
+      await this.sendNotification(
+        recipientUserId,
+        NotificationType.SUCCESS,
+        'Certificate Transfer Completed',
+        `Certificate "${cert.title}" has been transferred to your account on-chain.`,
+      );
+    }
+
+    // Send email to new owner
+    if (cert.recipientEmail) {
+      const transferCompletedDto = {
+        to: cert.recipientEmail,
+        recipientName: cert.recipientName || 'Recipient',
+        certificateId: cert.certificateId || cert.id,
+        certificateName: cert.title,
+      };
+      await this.deliverEmail(
+        'on-chain transfer completed email',
+        cert.recipientEmail,
+        (queue) => queue.queueTransferCompletedNotice(transferCompletedDto),
+        (email) => email.sendTransferCompletedNotice(transferCompletedDto),
+      );
+    }
   }
 }

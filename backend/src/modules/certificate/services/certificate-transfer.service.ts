@@ -26,6 +26,8 @@ import { NotificationType } from '../../notifications/entities/notification.enti
 import { LoggingService } from '../../../common/logging/logging.service';
 import { UserRole } from '../../../common/constants/roles';
 import { CryptoUtils } from '../../../common/utils/crypto.utils';
+import { WebhooksService } from '../../webhooks/webhooks.service';
+import { WebhookEvent } from '../../webhooks/entities/webhook-subscription.entity';
 import {
   InMemoryRateLimitStore,
   RATE_LIMIT_STORE,
@@ -98,6 +100,7 @@ export class CertificateTransferService {
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
     private readonly logger: LoggingService,
+    private readonly webhooksService: WebhooksService,
     @Optional()
     @InjectRepository(User)
     private readonly userRepository?: Repository<User>,
@@ -340,6 +343,24 @@ export class CertificateTransferService {
       (email) => email.sendTransferConfirmationCode(confirmation),
     );
 
+    // Trigger webhook event
+    await this.webhooksService.triggerEvent(
+      WebhookEvent.CERTIFICATE_TRANSFERRED,
+      certificate.issuerId,
+      {
+        id: savedTransfer.id,
+        certificateId: certificate.id,
+        fromEmail: certificate.recipientEmail,
+        fromName: certificate.recipientName,
+        toEmail: dto.newOwnerEmail,
+        toName: dto.newOwnerName,
+        reason: dto.reason,
+        status: TransferStatus.PENDING,
+        initiatedAt: savedTransfer.initiatedAt,
+        source: 'api',
+      },
+    );
+
     this.logger.log(
       `Transfer initiated for certificate ${dto.certificateId} from ${certificate.recipientEmail} to ${dto.newOwnerEmail}`,
     );
@@ -539,6 +560,24 @@ export class CertificateTransferService {
       (email) => email.sendTransferCompletedNotice(completed),
     );
 
+    // Trigger webhook event
+    await this.webhooksService.triggerEvent(
+      WebhookEvent.CERTIFICATE_TRANSFERRED,
+      certificate.issuerId,
+      {
+        id: savedTransfer.id,
+        certificateId: certificate.id,
+        fromEmail: previousEmail,
+        fromName: previousName,
+        toEmail: transfer.toEmail,
+        toName: transfer.toName,
+        reason: transfer.reason,
+        status: TransferStatus.APPROVED,
+        completedAt: transfer.completedAt,
+        source: 'api',
+      },
+    );
+
     this.logger.log(
       `Transfer ${transferId} approved for certificate ${transfer.certificateId}`,
     );
@@ -730,6 +769,30 @@ export class CertificateTransferService {
       status: 'success',
     });
 
+    // Trigger webhook event
+    const cert = await this.certificateRepository.findOne({
+      where: { id: transfer.certificateId },
+    });
+    if (cert) {
+      await this.webhooksService.triggerEvent(
+        WebhookEvent.CERTIFICATE_TRANSFERRED,
+        cert.issuerId,
+        {
+          id: savedTransfer.id,
+          certificateId: transfer.certificateId,
+          fromEmail: transfer.fromEmail,
+          fromName: transfer.fromName,
+          toEmail: transfer.toEmail,
+          toName: transfer.toName,
+          reason: transfer.reason,
+          status: TransferStatus.REJECTED,
+          rejectionReason: reason,
+          completedAt: transfer.completedAt,
+          source: 'api',
+        },
+      );
+    }
+
     return this.toTransferResponseDTO(savedTransfer);
   }
 
@@ -779,6 +842,29 @@ export class CertificateTransferService {
       },
       status: 'success',
     });
+
+    // Trigger webhook event
+    const cert = await this.certificateRepository.findOne({
+      where: { id: transfer.certificateId },
+    });
+    if (cert) {
+      await this.webhooksService.triggerEvent(
+        WebhookEvent.CERTIFICATE_TRANSFERRED,
+        cert.issuerId,
+        {
+          id: savedTransfer.id,
+          certificateId: transfer.certificateId,
+          fromEmail: transfer.fromEmail,
+          fromName: transfer.fromName,
+          toEmail: transfer.toEmail,
+          toName: transfer.toName,
+          reason: transfer.reason,
+          status: TransferStatus.CANCELLED,
+          completedAt: transfer.completedAt,
+          source: 'api',
+        },
+      );
+    }
 
     return this.toTransferResponseDTO(savedTransfer);
   }

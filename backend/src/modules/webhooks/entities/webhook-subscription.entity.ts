@@ -18,6 +18,7 @@ export enum WebhookEvent {
   CERTIFICATE_EXPIRED = 'certificate.expired',
   CERTIFICATE_FROZEN = 'certificate.frozen',
   CERTIFICATE_UNFROZEN = 'certificate.unfrozen',
+  CERTIFICATE_TRANSFERRED = 'certificate.transferred',
   WEBHOOK_TEST = 'webhook.test',
 }
 

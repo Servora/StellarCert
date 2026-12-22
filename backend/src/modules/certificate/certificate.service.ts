@@ -541,9 +541,17 @@ export class CertificateService {
     return certificate;
   }
 
-  async verifyCertificate(verificationCode: string): Promise<Certificate> {
+  async verifyCertificate(
+    verificationCode: string,
+    verifiedBy = 'public',
+    ipAddress = 'unknown',
+    userAgent = 'unknown',
+  ): Promise<Certificate> {
     try {
       const certificate = await this.findByVerificationCode(verificationCode);
+
+      certificate.addVerificationRecord(verifiedBy, ipAddress, userAgent);
+      await this.certificateRepository.save(certificate);
 
       // Record successful verification
       await this.verificationRepository.save({
@@ -1170,7 +1178,7 @@ export class CertificateService {
     ipAddress: string,
     userAgent: string,
   ): Promise<any> {
-    return this.verifyCertificate(code);
+    return this.verifyCertificate(code, verifiedBy, ipAddress, userAgent);
   }
 
   async verifyByStellarHash(

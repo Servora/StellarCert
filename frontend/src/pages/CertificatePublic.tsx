@@ -175,7 +175,7 @@ export default function CertificatePublic(): JSX.Element {
           </div>
           <div>
             <dt className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">
-              Serial
+              Public ID
             </dt>
             <dd className="mt-1 break-all text-sm font-medium text-gray-900 dark:text-white">
               {data.publicId}

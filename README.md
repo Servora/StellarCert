@@ -239,6 +239,7 @@ Environment Variables
 - `SENTRY_DSN` / `ENABLE_SENTRY` — error reporting
 - `STORAGE_*` — file storage (S3/MinIO)
 - `AUDIT_RETENTION_DAYS`, `DUPLICATE_DETECTION_*` — feature toggles with safe defaults
+- `PATTERN_TEST_TIMEOUT_MS` — ReDoS-guard pattern test budget in milliseconds (default `1000`, clamped to `100`-`10000`)
 
 Backend (.env):
 

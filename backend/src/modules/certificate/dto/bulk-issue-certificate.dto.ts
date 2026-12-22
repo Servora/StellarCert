@@ -1,5 +1,6 @@
-import { IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsOptional, IsString, IsUUID, IsObject } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { DuplicateDetectionConfig } from '../interfaces/duplicate-detection.interface';
 
 export class BulkIssuePreviewDto {
   @ApiPropertyOptional({
@@ -26,6 +27,14 @@ export class BulkIssuePreviewDto {
   @IsOptional()
   @IsString()
   overrideReason?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Issuer-specific duplicate detection configuration. When omitted, the system default is used.',
+  })
+  @IsOptional()
+  @IsObject()
+  duplicateConfig?: DuplicateDetectionConfig;
 }
 
 export interface BulkIssueRowPreview {

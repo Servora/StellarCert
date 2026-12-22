@@ -1,6 +1,8 @@
 import { BulkCertificateService } from './bulk-certificate.service';
 import { BulkJobType } from '../processors/bulk-certificate.processor';
 import { BadRequestException } from '@nestjs/common';
+import { defaultDuplicateDetectionConfig } from '../config/duplicate-detection.config';
+import { DuplicateDetectionConfig } from '../interfaces/duplicate-detection.interface';
 
 describe('BulkCertificateService', () => {
   let service: BulkCertificateService;
@@ -184,5 +186,56 @@ describe('BulkCertificateService', () => {
     );
     expect(resultWithOverride.validRows).toBe(1);
     expect(resultWithOverride.canQueue).toBe(true);
+  });
+
+  it('uses issuer-specific duplicateConfig from dto instead of default', async () => {
+    const csv = [
+      'recipientEmail,recipientName,title',
+      'student1@example.com,John Doe,Web Dev Certificate',
+    ].join('\n');
+
+    const issuerConfig: DuplicateDetectionConfig = {
+      enabled: true,
+      defaultAction: 'allow',
+      allowOverride: true,
+      requireAdminApproval: false,
+      logDuplicates: true,
+      rules: [
+        {
+          id: 'strict_exact',
+          name: 'Strict Exact Only',
+          description: 'Only block exact duplicates',
+          enabled: true,
+          action: 'block',
+          threshold: 1.0,
+          checkFields: ['recipientEmail', 'title', 'issuerId'],
+          fuzzyMatching: false,
+          priority: 100,
+        },
+      ],
+    };
+
+    await service.processCsvBulk(
+      csv,
+      { duplicateConfig: issuerConfig },
+      'issuer-1',
+    );
+
+    expect(
+      mockDuplicateDetectionService.checkForDuplicates,
+    ).toHaveBeenCalledWith(expect.any(Object), issuerConfig);
+  });
+
+  it('falls back to defaultDuplicateDetectionConfig when no issuer config is provided', async () => {
+    const csv = [
+      'recipientEmail,recipientName,title',
+      'student1@example.com,John Doe,Web Dev Certificate',
+    ].join('\n');
+
+    await service.processCsvBulk(csv, {}, 'issuer-1');
+
+    expect(
+      mockDuplicateDetectionService.checkForDuplicates,
+    ).toHaveBeenCalledWith(expect.any(Object), defaultDuplicateDetectionConfig);
   });
 });

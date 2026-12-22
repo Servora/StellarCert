@@ -18,6 +18,13 @@ import { UserStatus } from '../users/entities/user.entity';
 import * as bcrypt from 'bcryptjs';
 import { tokenLifetimeSeconds } from './utils/token-lifetime';
 
+/** Failed password attempts allowed before an account is temporarily locked. */
+export const MAX_LOGIN_ATTEMPTS = 5;
+/** How long a password-triggered lockout lasts. */
+export const ACCOUNT_LOCKOUT_DURATION_MS = 15 * 60 * 1000;
+const ACCOUNT_LOCKED_MESSAGE =
+  'Too many failed login attempts. Account temporarily locked. Please try again later.';
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -32,18 +39,56 @@ export class AuthService {
 
   async validateUser(email: string, pass: string): Promise<any> {
     const user = await this.usersService.findOneByEmail(email);
-    if (user) {
-      // Need to get user with password for comparison
-      const userWithPassword =
-        await this.userRepository.findByEmailWithPassword(email);
-      if (
-        userWithPassword &&
-        (await bcrypt.compare(pass, userWithPassword.password))
-      ) {
-        const { password, ...result } = userWithPassword;
-        return result;
-      }
+    if (!user) {
+      return null;
     }
+
+    // Need to get user with password for comparison
+    const userWithPassword =
+      await this.userRepository.findByEmailWithPassword(email);
+    if (!userWithPassword) {
+      return null;
+    }
+
+    const isLocked = userWithPassword.isLocked();
+    if (isLocked) {
+      throw new UnauthorizedException(ACCOUNT_LOCKED_MESSAGE);
+    }
+
+    // An expired lock must not count towards the next lockout window.
+    if (userWithPassword.lockedUntil && !isLocked) {
+      await this.userRepository.resetLoginAttempts(userWithPassword.id);
+      userWithPassword.loginAttempts = 0;
+      userWithPassword.lockedUntil = null;
+    }
+
+    if (await bcrypt.compare(pass, userWithPassword.password)) {
+      if (
+        (userWithPassword.loginAttempts ?? 0) > 0 ||
+        userWithPassword.lockedUntil
+      ) {
+        await this.userRepository.resetLoginAttempts(userWithPassword.id);
+      }
+      const { password, ...result } = userWithPassword;
+      return result;
+    }
+
+    await this.userRepository.incrementLoginAttempts(userWithPassword.id);
+    // Prefer the persisted counter after the atomic increment so concurrent
+    // failed attempts from different IPs cannot all reason from a stale value.
+    const refreshedUser = await this.userRepository.findById?.(
+      userWithPassword.id,
+    );
+    const failedAttempts =
+      refreshedUser?.loginAttempts ?? (userWithPassword.loginAttempts ?? 0) + 1;
+    if (failedAttempts >= MAX_LOGIN_ATTEMPTS) {
+      await this.userRepository.lockAccount(
+        userWithPassword.id,
+        new Date(Date.now() + ACCOUNT_LOCKOUT_DURATION_MS),
+      );
+      throw new UnauthorizedException(ACCOUNT_LOCKED_MESSAGE);
+    }
+
     return null;
   }
 
@@ -164,6 +209,7 @@ export class AuthService {
       email: user.email,
       sub: user.id,
       role: user.role,
+      ver: user.tokenVersion ?? 0,
     };
     const accessToken =
       await this.jwtManagementService.generateAccessToken(payloadForToken);

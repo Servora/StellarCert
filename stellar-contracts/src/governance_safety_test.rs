@@ -222,8 +222,13 @@ fn gov<'a>() -> Gov<'a> {
     Gov { env, client, s }
 }
 
-fn other(env: &Env, text: &str) -> AdminAction {
-    AdminAction::Other(String::from_str(env, text))
+// A generic, always-proposable action these tests use purely to exercise
+// propose/reject/pause mechanics; they never approve it to execution.
+// `AdminAction::Other` is intentionally rejected at propose time (see
+// `admin_multisig_test::test_other_action_is_rejected_at_proposal`), so it
+// can't stand in for "any action" here.
+fn other(env: &Env, _text: &str) -> AdminAction {
+    AdminAction::RemoveIssuer(Address::generate(env))
 }
 
 #[test]

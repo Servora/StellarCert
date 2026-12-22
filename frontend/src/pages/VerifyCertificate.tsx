@@ -20,10 +20,13 @@ type ToastState = {
 export default function VerifyCertificate(): JSX.Element {
   const [searchParams] = useSearchParams();
   const { code } = useParams<{ code?: string }>();
-  // A serial arrives either as `?serial=` (links this app generates) or as
-  // a path segment (QR codes and PDFs printed before #1242).
+  // A verification code arrives as `?code=` (wallet share links) or as a path
+  // segment (QR codes and PDFs). `?serial=` is kept for older shared links.
   const serialFromUrl =
-    searchParams.get("serial")?.trim() || code?.trim() || "";
+    searchParams.get("code")?.trim() ||
+    searchParams.get("serial")?.trim() ||
+    code?.trim() ||
+    "";
   // Seed from the URL so a shared link is verified without a keystroke.
   const [serial, setSerial] = useState(() => serialFromUrl);
   // The serial actually committed for verification — set only by an explicit
@@ -113,7 +116,10 @@ export default function VerifyCertificate(): JSX.Element {
   // changes, and verify the shared serial immediately — a URL parameter is
   // an explicit request to verify, not a keystroke.
   useEffect(() => {
-    const serialParam = searchParams.get("serial")?.trim() || code?.trim();
+    const serialParam =
+      searchParams.get("code")?.trim() ||
+      searchParams.get("serial")?.trim() ||
+      code?.trim();
     if (serialParam) {
       // Syncs an editable input from the URL; the user can still change it
       // afterwards, so this isn't state purely derived from searchParams.

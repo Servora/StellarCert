@@ -45,17 +45,37 @@ describe('VersionService', () => {
   });
 
   describe('getMigrationGuide', () => {
-    it('should return migration guide for v1 to v2', () => {
+    it('does not fabricate a guide for the unshipped v2', () => {
       const result = service.getMigrationGuide(ApiVersion.V1, ApiVersion.V2);
 
-      expect(result).toHaveProperty('fromVersion', ApiVersion.V1);
-      expect(result).toHaveProperty('toVersion', ApiVersion.V2);
-      expect(result).toHaveProperty('breakingChanges');
-      expect(result).toHaveProperty('newFeatures');
-      expect(result).toHaveProperty('migrationSteps');
-      expect(Array.isArray(result.breakingChanges)).toBe(true);
-      expect(Array.isArray(result.newFeatures)).toBe(true);
-      expect(Array.isArray(result.migrationSteps)).toBe(true);
+      expect(result.fromVersion).toBe(ApiVersion.V1);
+      expect(result.toVersion).toBe(ApiVersion.V2);
+      expect(result.breakingChanges).toEqual([]);
+      expect(result.newFeatures).toEqual([]);
+      expect(result.migrationSteps).toContain(
+        'No migration guide available for this version pair',
+      );
+      for (const fabricated of [
+        'API key',
+        'Batch certificate operations',
+        'ISO 8601',
+        'Webhook support',
+      ]) {
+        expect(JSON.stringify(result)).not.toContain(fabricated);
+      }
+    });
+
+    it('does not fabricate a guide for an unknown target version', () => {
+      const result = service.getMigrationGuide(
+        ApiVersion.V1,
+        '999' as ApiVersion,
+      );
+
+      expect(result.breakingChanges).toEqual([]);
+      expect(result.newFeatures).toEqual([]);
+      expect(result.migrationSteps).toContain(
+        'No migration guide available for this version pair',
+      );
     });
 
     it('should return default guide for unknown version pairs', () => {

@@ -1287,10 +1287,28 @@ export class CertificateService {
     ipAddress: string,
     userAgent: string,
   ): Promise<Certificate> {
-    // Override issuerId with the authenticated user's ID (users table)
-    const dtoWithUserId = { ...dto, issuerId: userId } as CreateCertificateDto;
+    const issuer = await this.userRepository.findOne({
+      where: { id: userId },
+    });
+    if (!issuer) {
+      throw new NotFoundException('Authenticated issuer account not found');
+    }
+
+    const issuerName =
+      `${issuer.firstName ?? ''} ${issuer.lastName ?? ''}`.trim();
+    if (!issuerName) {
+      throw new BadRequestException(
+        'Issuer name is missing from the authenticated account profile',
+      );
+    }
+
+    const dtoWithUserIdentity = {
+      ...dto,
+      issuerId: userId,
+      issuerName,
+    } as CreateCertificateDto;
     return this.create(
-      dtoWithUserId,
+      dtoWithUserIdentity,
       (dto as any).duplicateConfig,
       (dto as any).overrideReason,
       ipAddress,

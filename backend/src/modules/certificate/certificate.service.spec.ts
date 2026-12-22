@@ -21,6 +21,7 @@ import { WebhookEvent } from '../webhooks/entities/webhook-subscription.entity';
 import { SorobanService } from '../stellar/services/soroban.service';
 import { UserRole } from '../users/entities/user.entity';
 import { MAX_EXPORT_LIMIT, MAX_PAGE_LIMIT } from './dto/export-filters.dto';
+import type { IssueCertificateDto } from './dto/issue-certificate.dto';
 
 describe('CertificateService', () => {
   let service: CertificateService;
@@ -943,6 +944,50 @@ describe('CertificateService', () => {
       await expect(
         service.update('cert-1', { title: 'Updated title' } as any),
       ).resolves.toBeDefined();
+    });
+  });
+
+  describe('authenticated issuer identity (#1504)', () => {
+    it('ignores a supplied issuer name', async () => {
+      userRepository.findOne.mockResolvedValueOnce({
+        id: 'authenticated-issuer',
+        firstName: 'Amina',
+        lastName: 'Stone',
+      } as User);
+      const createSpy = jest
+        .spyOn(service, 'create')
+        .mockResolvedValue({ issuerName: 'Amina Stone' } as Certificate);
+
+      try {
+        await service.issue(
+          {
+            issuerId: 'another-user',
+            issuerName: 'Fabricated Organization',
+            recipientEmail: 'recipient@example.com',
+            recipientName: 'Jordan Lewis',
+            title: 'Blockchain Fundamentals Certificate',
+          } as IssueCertificateDto,
+          'authenticated-issuer',
+          '127.0.0.1',
+          'test-agent',
+        );
+
+        expect(userRepository.findOne).toHaveBeenCalledWith({
+          where: { id: 'authenticated-issuer' },
+        });
+        expect(createSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            issuerId: 'authenticated-issuer',
+            issuerName: 'Amina Stone',
+          }),
+          undefined,
+          undefined,
+          '127.0.0.1',
+          'test-agent',
+        );
+      } finally {
+        createSpy.mockRestore();
+      }
     });
   });
 });

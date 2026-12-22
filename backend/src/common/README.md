@@ -271,12 +271,8 @@ describe('JwtAuthGuard', () => {
 
 ## Migration Guide
 
-### From Old Filter to New Exception System
+### Exception System
 ```typescript
-// Old
-import { HttpExceptionFilter } from '@common/filters';
-
-// New
 import { GlobalExceptionFilter } from '@common/exceptions';
 ```
 

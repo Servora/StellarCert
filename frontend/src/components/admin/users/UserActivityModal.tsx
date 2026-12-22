@@ -51,16 +51,16 @@ export default function UserActivityModal({ user, onClose }: Props) {
       labelledBy="user-activity-title"
       wrapperClassName="fixed inset-0 z-50 flex items-center justify-center"
       overlayClassName="absolute inset-0 bg-black/50"
-      dialogClassName="relative bg-white rounded-xl shadow-xl w-full max-w-lg mx-4"
+      dialogClassName="relative mx-4 w-full max-w-lg rounded-xl border border-gray-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900"
     >
-      <div className="flex items-center justify-between px-6 py-4 border-b">
-        <h2 id="user-activity-title" className="text-lg font-semibold text-gray-800">
+      <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4 dark:border-slate-700">
+        <h2 id="user-activity-title" className="text-lg font-semibold text-gray-800 dark:text-slate-100">
           Activity History — {user.name}
         </h2>
         <button
           type="button"
           onClick={onClose}
-          className="text-gray-400 hover:text-gray-600 text-xl font-bold"
+          className="text-xl font-bold text-gray-400 hover:text-gray-600 dark:hover:text-slate-200"
           aria-label="Close activity history"
         >
           &times;
@@ -69,26 +69,26 @@ export default function UserActivityModal({ user, onClose }: Props) {
 
       <div className="px-6 py-4 max-h-96 overflow-y-auto space-y-3">
         {activityQuery.isPending ? (
-          <p className="text-sm text-gray-500 text-center py-8">Loading activity…</p>
+          <p className="py-8 text-center text-sm text-gray-500 dark:text-slate-400">Loading activity…</p>
         ) : activityQuery.isError ? (
-          <p role="alert" className="text-sm text-red-600 text-center py-8">
+          <p role="alert" className="py-8 text-center text-sm text-red-600 dark:text-red-400">
             {activityQuery.error instanceof Error
               ? activityQuery.error.message
               : 'Failed to load activity.'}
           </p>
         ) : activities.length === 0 ? (
-          <p className="text-sm text-gray-500 text-center py-8">No activity found.</p>
+          <p className="py-8 text-center text-sm text-gray-500 dark:text-slate-400">No activity found.</p>
         ) : (
           <ul className="space-y-3">
             {activities.map((activity) => (
-              <li key={activity.id} className="flex gap-3 text-sm border-b pb-3 last:border-b-0">
+              <li key={activity.id} className="flex gap-3 border-b border-gray-200 pb-3 text-sm last:border-b-0 dark:border-slate-700">
                 <div className="flex-1">
-                  <p className="font-medium text-gray-700">{formatAction(activity.action)}</p>
+                  <p className="font-medium text-gray-700 dark:text-slate-200">{formatAction(activity.action)}</p>
                   {describeEntry(activity) && (
-                    <p className="text-gray-500 text-xs mt-0.5">{describeEntry(activity)}</p>
+                    <p className="mt-0.5 text-xs text-gray-500 dark:text-slate-400">{describeEntry(activity)}</p>
                   )}
                 </div>
-                <span className="text-xs text-gray-400 whitespace-nowrap">
+                <span className="whitespace-nowrap text-xs text-gray-400 dark:text-slate-500">
                   {formatTimestamp(activity.timestamp)}
                 </span>
               </li>
@@ -97,11 +97,11 @@ export default function UserActivityModal({ user, onClose }: Props) {
         )}
       </div>
 
-      <div className="px-6 py-4 border-t flex justify-end">
+      <div className="flex justify-end border-t border-gray-200 px-6 py-4 dark:border-slate-700">
         <button
           type="button"
           onClick={onClose}
-          className="px-4 py-2 text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg"
+          className="rounded-lg bg-gray-100 px-4 py-2 text-sm text-gray-700 hover:bg-gray-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
         >
           Close
         </button>

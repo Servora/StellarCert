@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
-import { auditApi, tokenStorage } from '../api';
+import { auditApi } from '../api';
 import { useAuditSearchQuery } from '../api/queries';
 import type { AuditLogItem } from '../api';
-import { ApiError } from '../api/types';
+import { ApiError, getErrorMessage } from '../api/types';
 
 type AuditFilters = {
   userId: string;
@@ -66,21 +66,8 @@ function formatTimestamp(timestamp: string) {
 }
 
 async function downloadAuditCsv(filters: AuditFilters) {
-  const url = auditApi.exportCsvUrl(filters);
-  const token = tokenStorage.getAccessToken();
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token ?? ''}` },
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({
-      message: response.statusText || 'Failed to export audit logs',
-      statusCode: response.status,
-    }));
-    throw new ApiError(error.message, error.statusCode, error.error);
-  }
-
-  const objectUrl = URL.createObjectURL(await response.blob());
+  const blob = await auditApi.exportCsv(filters);
+  const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
   link.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -129,8 +116,11 @@ export default function AdminAuditLogs() {
     try {
       await downloadAuditCsv(appliedFilters);
     } catch (error) {
+      const message = getErrorMessage(error);
       setExportError(
-        error instanceof Error ? error.message : 'Failed to export audit logs',
+        message === 'An unexpected error occurred'
+          ? 'Failed to export audit logs'
+          : message,
       );
     } finally {
       setExporting(false);
@@ -273,9 +263,12 @@ export default function AdminAuditLogs() {
       {(query.isError || exportError) && (
         <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-400">
           {exportError ??
-            (query.error instanceof Error
-              ? query.error.message
-              : 'Failed to load audit logs')}
+            (() => {
+              const message = getErrorMessage(query.error);
+              return message === 'An unexpected error occurred'
+                ? 'Failed to load audit logs'
+                : message;
+            })()}
         </p>
       )}
 

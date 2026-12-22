@@ -136,6 +136,8 @@ const CertificateTable = ({ onError, onSuccess }: CertificateTableProps) => {
   const [freezeReason, setFreezeReason] = useState("");
   const [freezeDuration, setFreezeDuration] = useState(7);
   const [freezingCertId, setFreezingCertId] = useState<string | null>(null);
+  const freezingCert = certificates.find((c) => c.id === freezingCertId);
+  const isFreezingExpired = freezingCert?.status === "expired";
 
   // Revoke modal state
   const [showRevokeModal, setShowRevokeModal] = useState(false);
@@ -883,6 +885,7 @@ const CertificateTable = ({ onError, onSuccess }: CertificateTableProps) => {
                             disabled={
                               cert.status === "frozen" ||
                               cert.status === "revoked" ||
+            cert.status === "expired" ||
                               isRowPending(cert.id)
                             }
                           >
@@ -906,7 +909,8 @@ const CertificateTable = ({ onError, onSuccess }: CertificateTableProps) => {
                             className="p-1 text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
                             title="Revoke Certificate"
                             disabled={
-                              cert.status === "revoked" || isRowPending(cert.id)
+                              cert.status === "revoked" ||
+            cert.status === "expired" || isRowPending(cert.id)
                             }
                           >
                             <XCircle className="w-5 h-5" />
@@ -1019,6 +1023,9 @@ const CertificateTable = ({ onError, onSuccess }: CertificateTableProps) => {
           unfreeze it at any time.
         </p>
         <div className="space-y-4">
+          {isFreezingExpired && (
+            <p role="alert" className="text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md p-2.5">This certificate is expired and cannot be frozen.</p>
+          )}
           <div>
             <label
               htmlFor="freeze-reason"
@@ -1067,6 +1074,7 @@ const CertificateTable = ({ onError, onSuccess }: CertificateTableProps) => {
             type="button"
             onClick={confirmFreeze}
             disabled={
+              isFreezingExpired ||
               !freezeReason ||
               (!!freezingCertId &&
                 rowPendingAction(freezingCertId) === "freeze")

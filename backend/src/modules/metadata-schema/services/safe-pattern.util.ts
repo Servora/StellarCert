@@ -1,7 +1,36 @@
 import * as vm from 'vm';
 
+/** Default wall-clock budget for a single pattern test. */
+export const DEFAULT_PATTERN_TEST_TIMEOUT_MS = 1_000;
+/** Floor for configured timeouts so ordinary matches survive host load. */
+export const MIN_PATTERN_TEST_TIMEOUT_MS = 100;
+/** Ceiling for configured timeouts so ReDoS protection stays bounded. */
+export const MAX_PATTERN_TEST_TIMEOUT_MS = 10_000;
+
+/**
+ * Resolves the pattern-test budget from a configured value. Blank, invalid,
+ * or non-positive values fall back to the default, and valid values are
+ * clamped to a safe range. The 1s default leaves headroom for coverage
+ * instrumentation and transient host contention.
+ */
+export function resolvePatternTestTimeoutMs(
+  raw: string | undefined = process.env.PATTERN_TEST_TIMEOUT_MS,
+): number {
+  if (raw === undefined || raw.trim() === '') {
+    return DEFAULT_PATTERN_TEST_TIMEOUT_MS;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return DEFAULT_PATTERN_TEST_TIMEOUT_MS;
+  }
+  return Math.min(
+    Math.max(Math.floor(parsed), MIN_PATTERN_TEST_TIMEOUT_MS),
+    MAX_PATTERN_TEST_TIMEOUT_MS,
+  );
+}
+
 /** Longest time a single pattern test may run before it is aborted. */
-export const PATTERN_TEST_TIMEOUT_MS = 100;
+export const PATTERN_TEST_TIMEOUT_MS = resolvePatternTestTimeoutMs();
 /** Longest value that is tested against a user-defined pattern. */
 export const MAX_PATTERN_INPUT_LENGTH = 10_000;
 /** Largest upper bound accepted in a counted repetition such as `{1,5000}`. */

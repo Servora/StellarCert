@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Download, ShieldCheck, Users, FileText, Activity } from 'lucide-react';
-import { auditApi, tokenStorage } from '../api';
+import { auditApi } from '../api';
 import {
   useAdminAnalyticsQuery,
   useAuditSearchQuery,
   useAuditStatisticsQuery,
 } from '../api/queries';
 import type { AdminAnalytics, AuditLogItem, AuditStatistics } from '../api';
-import { ApiError } from '../api/types';
 
 type DateRange = {
   startDate: string;
@@ -45,24 +44,7 @@ const MetricCard = ({ label, value, icon }: MetricCardProps) => (
 );
 
 async function downloadAuditCsv(params?: Record<string, string | number | boolean | undefined>) {
-  const url = auditApi.exportCsvUrl(params);
-  const token = tokenStorage.getAccessToken();
-
-  const response = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token ?? ''}`,
-    },
-  });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({
-      message: response.statusText || "Failed to export audit logs",
-      statusCode: response.status,
-    }));
-    throw new ApiError(errorData.message, errorData.statusCode, errorData.error);
-  }
-
-  const blob = await response.blob();
+  const blob = await auditApi.exportCsv(params);
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;

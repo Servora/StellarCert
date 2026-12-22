@@ -194,7 +194,19 @@ export async function apiClient<T>(
         tokenStorage.clearTokens();
       }
 
-      throw errorData;
+      // Construct a real Error instance. Throwing the parsed JSON body left
+      // callers with a plain object: `instanceof Error` failed and the backend's
+      // message was silently replaced by a generic fallback (#1503).
+      throw new ApiError(
+        typeof errorData?.message === "string"
+          ? errorData.message
+          : response.statusText || "API request failed",
+        typeof errorData?.statusCode === "number"
+          ? errorData.statusCode
+          : response.status,
+        typeof errorData?.error === "string" ? errorData.error : undefined,
+        errorData?.details,
+      );
     }
 
     if (response.status === 204) {
@@ -1661,6 +1673,27 @@ export const auditApi = {
     }
     const query = searchParams.toString();
     return `${API_URL}/audit/export${query ? `?${query}` : ""}`;
+  },
+  /**
+   * Downloads the audit log CSV. Goes through `apiClientRaw` so an expired
+   * access token gets the same silent refresh-and-retry as every other request.
+   */
+  exportCsv: async (
+    params?: Record<string, string | number | boolean | undefined>,
+  ): Promise<Blob> => {
+    const response = await apiClientRaw(auditApi.exportCsvUrl(params));
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({
+        message: response.statusText || "Failed to export audit logs",
+        statusCode: response.status,
+      }));
+      throw new ApiError(
+        errorData.message,
+        errorData.statusCode ?? response.status,
+        errorData.error,
+      );
+    }
+    return response.blob();
   },
 };
 

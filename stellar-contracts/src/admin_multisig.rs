@@ -726,7 +726,8 @@ impl AdminMultisigContract {
             }
             AdminAction::UpgradeContract(_)
             | AdminAction::RemoveIssuer(_)
-            | AdminAction::ReAddIssuer(_) => {}
+            | AdminAction::ReAddIssuer(_)
+            | AdminAction::Unpause => {}
         }
     }
 

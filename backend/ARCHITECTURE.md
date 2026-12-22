@@ -158,9 +158,8 @@ Client Request
 └─► Header: x-correlation-id (or auto-generated)
     │
     ├─► CorrelationIdMiddleware
-    │    ├─► Extract or generate UUID
-    │    ├─► Attach to request context
-    │    └─► Store in LoggingService
+    │    ├─► Extract or generate IDs via LoggingService.createContext()
+    │    └─► Attach the request-local LogContext to req.context
     │
     ├─► All Services/Controllers
     │    └─► Receive correlationId in context

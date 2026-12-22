@@ -94,6 +94,57 @@ describe('frontend api endpoints', () => {
       .toBe('Bearer fresh-token');
   });
 
+  it('refreshes an expired token and retries the audit CSV export', async () => {
+    tokenStorage.setAccessToken('expired-token');
+    const csv = new Blob(['id,action\n1,LOGIN'], { type: 'text/csv' });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        json: async () => ({ message: 'Unauthorized', statusCode: 401 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          accessToken: 'fresh-token',
+          user: { id: 'admin-1', email: 'admin@example.com', role: 'admin' },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        blob: async () => csv,
+      });
+    global.fetch = fetchMock as unknown as typeof global.fetch;
+
+    await expect(
+      endpoints.auditApi.exportCsv({ action: 'LOGIN' }),
+    ).resolves.toBe(csv);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0][0]).toContain('/audit/export?action=LOGIN');
+    expect(fetchMock.mock.calls[1][0]).toContain('/auth/refresh');
+    expect(fetchMock.mock.calls[2][0]).toContain('/audit/export?action=LOGIN');
+    expect((fetchMock.mock.calls[2][1]?.headers as Headers).get('Authorization'))
+      .toBe('Bearer fresh-token');
+  });
+
+  it('throws an ApiError when the audit CSV export fails', async () => {
+    tokenStorage.setAccessToken('token');
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      json: async () => ({ message: 'Admins only', statusCode: 403 }),
+    }) as unknown as typeof global.fetch;
+
+    await expect(endpoints.auditApi.exportCsv()).rejects.toMatchObject({
+      message: 'Admins only',
+    });
+  });
+
   it('encodes reserved characters in certificate serial numbers', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

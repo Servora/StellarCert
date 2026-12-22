@@ -1,0 +1,4 @@
+{
+  "_comment": "Allowlist of accepted-risk npm audit advisories. See .github/SECURITY.md#dependency-audit-waivers for the waiver process. Each entry is a package name (or 'workspace:package' to scope it to one workspace).",
+  "allowlist": []
+}

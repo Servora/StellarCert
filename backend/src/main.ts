@@ -7,7 +7,6 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { SentryService } from './common/monitoring/sentry.service';
 import { LoggingService } from './common/logging/logging.service';
 import { MonitoringInterceptor } from './common/monitoring/monitoring.interceptor';
-import { MetricsService } from './common/monitoring/metrics.service';
 import { SecurityHeadersInterceptor } from './modules/security/interceptor';
 import { Logger, VersioningType } from '@nestjs/common';
 import express from 'express';
@@ -42,7 +41,6 @@ async function bootstrap() {
 
   const sentryService = app.get(SentryService);
   const loggingService = app.get(LoggingService);
-  const metricsService = app.get(MetricsService);
 
   loggingService.log('🚀 Starting application...');
   loggingService.log(
@@ -104,7 +102,7 @@ async function bootstrap() {
   // Add global security and monitoring interceptors
   app.useGlobalInterceptors(
     new SecurityHeadersInterceptor(app.get(ConfigService)),
-    new MonitoringInterceptor(metricsService, sentryService, loggingService),
+    new MonitoringInterceptor(sentryService, loggingService),
   );
 
   // Swagger setup: off in production unless SWAGGER_ENABLED=true

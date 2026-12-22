@@ -9,6 +9,8 @@ import cookieParser from 'cookie-parser';
 import { AppModule } from '../src/app.module';
 import { DataSource } from 'typeorm';
 import { User, UserRole } from '../src/modules/users/entities/user.entity';
+import { MAX_LOGIN_ATTEMPTS } from '../src/modules/auth/auth.service';
+import { authenticator } from 'otplib';
 
 function extractCookie(
   headers: Record<string, string | string[] | undefined>,
@@ -170,6 +172,131 @@ describe('AuthController e2e (Auth Flow Smoke Tests)', () => {
     it('should store the refreshToken for use in subsequent steps', () => {
       expect(refreshToken).toBeDefined();
       expect(refreshToken.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('POST /api/v1/auth/login account lockout (#1465)', () => {
+    const lockoutUser = {
+      email: `lockout-${Date.now()}@example.com`,
+      password: 'SmokeP@ss1',
+      firstName: 'Lockout',
+      lastName: 'Tester',
+    };
+
+    beforeAll(async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/register')
+        .send(lockoutUser)
+        .expect(201);
+    });
+
+    it('locks the account after repeated failures and resets after the lock expires', async () => {
+      for (let i = 0; i < MAX_LOGIN_ATTEMPTS; i++) {
+        await request(app.getHttpServer())
+          .post('/api/v1/auth/login')
+          .send({ email: lockoutUser.email, password: 'WrongP@ss1' })
+          .expect(401);
+      }
+
+      const users = app.get(DataSource).getRepository(User);
+      const locked = await users.findOneOrFail({
+        where: { email: lockoutUser.email },
+      });
+      expect(locked.loginAttempts).toBe(MAX_LOGIN_ATTEMPTS);
+      expect(locked.lockedUntil).toBeInstanceOf(Date);
+      expect(locked.lockedUntil!.getTime()).toBeGreaterThan(Date.now());
+
+      const blocked = await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email: lockoutUser.email, password: lockoutUser.password })
+        .expect(401);
+      expect(blocked.body.message).toMatch(/temporarily locked/i);
+
+      await users.update(
+        { email: lockoutUser.email },
+        { lockedUntil: new Date(Date.now() - 1000) },
+      );
+
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email: lockoutUser.email, password: lockoutUser.password })
+        .expect(200);
+
+      const unlocked = await users.findOneOrFail({
+        where: { email: lockoutUser.email },
+      });
+      expect(unlocked.loginAttempts).toBe(0);
+      expect(unlocked.lockedUntil).toBeNull();
+    });
+  });
+
+  describe('POST /api/v1/auth/2fa/verify token version (#1461)', () => {
+    const twoFactorUser = {
+      email: `twofa-${Date.now()}@example.com`,
+      password: 'SmokeP@ss1',
+      firstName: 'TwoFactor',
+      lastName: 'Tester',
+    };
+    let accessToken: string;
+    let backupCodes: string[];
+
+    beforeAll(async () => {
+      const registered = await request(app.getHttpServer())
+        .post('/api/v1/auth/register')
+        .send(twoFactorUser)
+        .expect(201);
+      accessToken = registered.body.data.accessToken;
+
+      const setup = await request(app.getHttpServer())
+        .post('/api/v1/auth/2fa/setup')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+      const secret = setup.body.data.secret;
+      expect(secret).toBeTruthy();
+
+      const enabled = await request(app.getHttpServer())
+        .post('/api/v1/auth/2fa/enable')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ secret, token: authenticator.generate(secret) })
+        .expect(200);
+      backupCodes = enabled.body.data.backupCodes;
+      expect(backupCodes.length).toBeGreaterThan(0);
+    });
+
+    it('mints revocable-version tokens after sign out everywhere and allows refresh', async () => {
+      await request(app.getHttpServer())
+        .delete('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+
+      const login = await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email: twoFactorUser.email, password: twoFactorUser.password })
+        .expect(200);
+      expect(login.body.data.requires2FA).toBe(true);
+      expect(login.body.data.preAuthToken).toBeTruthy();
+
+      const verified = await request(app.getHttpServer())
+        .post('/api/v1/auth/2fa/verify')
+        .send({
+          preAuthToken: login.body.data.preAuthToken,
+          token: backupCodes[0],
+        })
+        .expect(200);
+
+      const token = verified.body.data.accessToken;
+      expect(token).toBeTruthy();
+      const payload = JSON.parse(
+        Buffer.from(token.split('.')[1], 'base64url').toString('utf8'),
+      );
+      expect(payload.ver).toBe(1);
+
+      const refreshCookie = extractCookie(verified.headers, 'refreshToken');
+      expect(refreshCookie).toBeDefined();
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', [`refreshToken=${refreshCookie}`])
+        .expect(200);
     });
   });
 

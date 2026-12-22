@@ -65,6 +65,7 @@ describe('BulkCertificateService', () => {
       BulkJobType.PROCESS_BULK_ISSUANCE,
       expect.objectContaining({
         issuerId: 'issuer-uuid-1',
+        checkpointId: expect.any(String),
         rows: expect.arrayContaining([
           expect.objectContaining({
             dto: expect.objectContaining({
@@ -72,10 +73,24 @@ describe('BulkCertificateService', () => {
               recipientName: 'John Doe',
               title: 'Web Dev Certificate',
             }),
+            idempotencyKey: expect.stringMatching(/^bulk:[0-9a-f-]+:\d+$/),
           }),
         ]),
       }),
-      expect.any(Object),
+      expect.objectContaining({
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 5000 },
+        removeOnComplete: true,
+        removeOnFail: false,
+      }),
+    );
+
+    const jobData = mockQueue.add.mock.calls[0][1];
+    expect(jobData.rows[0].idempotencyKey).toBe(
+      `bulk:${jobData.checkpointId}:0`,
+    );
+    expect(jobData.rows[1].idempotencyKey).toBe(
+      `bulk:${jobData.checkpointId}:1`,
     );
   });
 

@@ -4,6 +4,7 @@ import {
   BadRequestException,
   NotFoundException,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { InjectQueue } from '@nestjs/bull';
 import type { Queue } from 'bull';
 import { parseCsv } from '../../../common/utils/csv-parser.util';
@@ -18,6 +19,8 @@ import {
 } from '../dto/bulk-issue-certificate.dto';
 import {
   BULK_CERTIFICATE_QUEUE_NAME,
+  BULK_ISSUANCE_ATTEMPTS,
+  BULK_ISSUANCE_BACKOFF_DELAY_MS,
   BulkJobType,
   BulkIssuanceJobData,
 } from '../processors/bulk-certificate.processor';
@@ -267,16 +270,28 @@ export class BulkCertificateService {
 
     // Queue issuance job as Bull job if there are valid rows
     if (canQueue) {
+      // The checkpoint id is shared by every retry/resume of this upload, and
+      // each row gets a deterministic idempotency key derived from it so a
+      // re-run returns the existing certificate instead of issuing a second.
+      const checkpointId = randomUUID();
       const jobData: BulkIssuanceJobData = {
         issuerId,
-        rows: validIssuanceRows,
+        checkpointId,
+        rows: validIssuanceRows.map((row, index) => ({
+          ...row,
+          idempotencyKey: `bulk:${checkpointId}:${index}`,
+        })),
       };
 
       const job = await this.bulkQueue.add(
         BulkJobType.PROCESS_BULK_ISSUANCE,
         jobData,
         {
-          attempts: 1,
+          attempts: BULK_ISSUANCE_ATTEMPTS,
+          backoff: {
+            type: 'exponential',
+            delay: BULK_ISSUANCE_BACKOFF_DELAY_MS,
+          },
           removeOnComplete: true,
           removeOnFail: false,
         },

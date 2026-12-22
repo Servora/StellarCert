@@ -182,6 +182,11 @@ export class Certificate {
     return this.status === CertificateStatus.ACTIVE;
   }
 
+  // This endpoint is public (unauthenticated), so verificationCount tracks
+  // every verification attempt ever made, but verificationHistory is capped
+  // to the most recent entries to keep the JSON column bounded.
+  static readonly MAX_VERIFICATION_HISTORY = 50;
+
   addVerificationRecord(
     verifiedBy: string,
     ipAddress: string,
@@ -196,6 +201,12 @@ export class Certificate {
       ipAddress,
       userAgent,
     });
+    if (this.verificationHistory.length > Certificate.MAX_VERIFICATION_HISTORY) {
+      this.verificationHistory.splice(
+        0,
+        this.verificationHistory.length - Certificate.MAX_VERIFICATION_HISTORY,
+      );
+    }
     this.verificationCount = (this.verificationCount ?? 0) + 1;
   }
 }

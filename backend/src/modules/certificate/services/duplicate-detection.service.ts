@@ -26,6 +26,11 @@ const CANDIDATE_COLUMNS = [
 /** Default hard cap on candidates loaded per rule when none is configured. */
 const DEFAULT_MAX_CANDIDATES = 500;
 
+interface RuleCandidateSet {
+  rule: DuplicateRule;
+  candidates: Certificate[];
+}
+
 @Injectable()
 export class DuplicateDetectionService {
   constructor(
@@ -40,22 +45,80 @@ export class DuplicateDetectionService {
     config: DuplicateDetectionConfig,
   ): Promise<DuplicateCheckResult> {
     if (!config.enabled) {
-      return {
-        isDuplicate: false,
-        confidence: 0,
-        matches: [],
-        action: 'allow',
-      };
+      return this.disabledResult();
     }
 
     // Apply environment-based configuration overrides
     const effectiveConfig = this.applyEnvironmentConfig(config);
 
+    const candidateSets: RuleCandidateSet[] = [];
+    for (const rule of effectiveConfig.rules.filter((r) => r.enabled)) {
+      const candidates = await this.loadCandidates([certificateData], rule);
+      candidateSets.push({ rule, candidates });
+    }
+
+    return this.evaluateWithCandidates(
+      certificateData,
+      effectiveConfig,
+      candidateSets,
+    );
+  }
+
+  /**
+   * Check many certificates against the same rule configuration while loading
+   * the candidate pool at most once per enabled rule instead of once per row.
+   */
+  async checkForDuplicatesBatch(
+    certificatesData: Partial<Certificate>[],
+    config: DuplicateDetectionConfig,
+  ): Promise<DuplicateCheckResult[]> {
+    if (certificatesData.length === 0) {
+      return [];
+    }
+    if (!config.enabled) {
+      return certificatesData.map(() => this.disabledResult());
+    }
+
+    const effectiveConfig = this.applyEnvironmentConfig(config);
+
+    const candidateSets: RuleCandidateSet[] = [];
+    for (const rule of effectiveConfig.rules.filter((r) => r.enabled)) {
+      const candidates = await this.loadCandidates(certificatesData, rule);
+      candidateSets.push({ rule, candidates });
+    }
+
+    return certificatesData.map((certificateData) =>
+      this.evaluateWithCandidates(
+        certificateData,
+        effectiveConfig,
+        candidateSets,
+      ),
+    );
+  }
+
+  private disabledResult(): DuplicateCheckResult {
+    return {
+      isDuplicate: false,
+      confidence: 0,
+      matches: [],
+      action: 'allow',
+    };
+  }
+
+  private evaluateWithCandidates(
+    certificateData: Partial<Certificate>,
+    effectiveConfig: DuplicateDetectionConfig,
+    candidateSets: RuleCandidateSet[],
+  ): DuplicateCheckResult {
     const matches: DuplicateMatch[] = [];
     let maxConfidence = 0;
 
-    for (const rule of effectiveConfig.rules.filter((r) => r.enabled)) {
-      const ruleMatches = await this.applyRule(certificateData, rule);
+    for (const { rule, candidates } of candidateSets) {
+      const ruleMatches = this.matchCandidates(
+        certificateData,
+        rule,
+        candidates,
+      );
       matches.push(...ruleMatches);
 
       if (ruleMatches.length > 0) {
@@ -134,10 +197,10 @@ export class DuplicateDetectionService {
       : DEFAULT_MAX_CANDIDATES;
   }
 
-  private async applyRule(
-    certificateData: Partial<Certificate>,
+  private async loadCandidates(
+    certificatesData: Partial<Certificate>[],
     rule: DuplicateRule,
-  ): Promise<DuplicateMatch[]> {
+  ): Promise<Certificate[]> {
     const checkFields = rule.checkFields;
     const queryBuilder = this.certificateRepository
       .createQueryBuilder('certificate')
@@ -156,22 +219,42 @@ export class DuplicateDetectionService {
     // without issuerId matching: with n checked fields the best average when
     // issuerId scores 0 is (n - 1) / n. issuerId is an indexed column, so this
     // keeps the scan proportional to one issuer's certificates instead of the
-    // whole table.
+    // whole table. A batch only narrows when every row shares one issuer, so
+    // no row loses candidates it could otherwise match.
+    const issuerId = this.sharedIssuerId(certificatesData);
     if (
-      certificateData.issuerId &&
+      issuerId &&
       checkFields.includes('issuerId') &&
       rule.threshold > (checkFields.length - 1) / checkFields.length
     ) {
       queryBuilder.andWhere('certificate.issuerId = :issuerId', {
-        issuerId: certificateData.issuerId,
+        issuerId,
       });
     }
 
     // Bound the work: most recent candidates first, never the whole table.
-    const certificates = await queryBuilder
+    return queryBuilder
       .orderBy('certificate.issuedAt', 'DESC')
       .take(this.maxCandidatesPerRule)
       .getMany();
+  }
+
+  private sharedIssuerId(
+    certificatesData: Partial<Certificate>[],
+  ): string | undefined {
+    if (certificatesData.length === 0) return undefined;
+    const issuerId = certificatesData[0].issuerId;
+    if (!issuerId) return undefined;
+    return certificatesData.every((data) => data.issuerId === issuerId)
+      ? issuerId
+      : undefined;
+  }
+
+  private matchCandidates(
+    certificateData: Partial<Certificate>,
+    rule: DuplicateRule,
+    certificates: Certificate[],
+  ): DuplicateMatch[] {
     const matches: DuplicateMatch[] = [];
 
     for (const cert of certificates) {

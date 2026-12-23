@@ -14,11 +14,43 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * the database wrote for every `DEFAULT now()` / `@CreateDateColumn` value. The
  * columns are discovered from `information_schema` so none can be missed.
  *
- * `down` converts all `timestamptz` columns back to `timestamp`, again through
- * UTC; the schema had none before this migration.
+ * `down` only reverts the columns that existed before this migration, again
+ * through UTC. A blanket scan of `timestamptz` columns would also convert the
+ * columns added as `timestamptz` by later migrations, so the rollback targets
+ * an explicit allowlist of the original naive timestamp columns instead.
  */
 export class ConvertTimestampsToTimestamptz1783000200000 implements MigrationInterface {
   name = 'ConvertTimestampsToTimestamptz1783000200000';
+
+  private static readonly ORIGINAL_TIMESTAMP_COLUMNS: ReadonlyArray<
+    readonly [string, string]
+  > = [
+    ['users', 'emailVerificationExpires'],
+    ['users', 'passwordResetExpires'],
+    ['users', 'lastLoginAt'],
+    ['users', 'lockedUntil'],
+    ['users', 'refreshTokenExpires'],
+    ['users', 'createdAt'],
+    ['users', 'updatedAt'],
+    ['certificates', 'revokedAt'],
+    ['certificates', 'issuedAt'],
+    ['certificates', 'expiresAt'],
+    ['certificates', 'updatedAt'],
+    ['certificate_transfers', 'initiatedAt'],
+    ['certificate_transfers', 'completedAt'],
+    ['certificate_transfers', 'expiresAt'],
+    ['verifications', 'verifiedAt'],
+    ['issuers', 'createdAt'],
+    ['issuers', 'updatedAt'],
+    ['audit_logs', 'createdAt'],
+    ['metadata_schemas', 'createdAt'],
+    ['metadata_schemas', 'updatedAt'],
+    ['notifications', 'created_at'],
+    ['job_logs', 'createdAt'],
+    ['webhook_subscriptions', 'createdAt'],
+    ['webhook_subscriptions', 'updatedAt'],
+    ['webhook_logs', 'createdAt'],
+  ];
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await this.convert(
@@ -29,15 +61,55 @@ export class ConvertTimestampsToTimestamptz1783000200000 implements MigrationInt
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await this.convert(queryRunner, 'timestamp with time zone', 'timestamp');
+    await this.convert(
+      queryRunner,
+      'timestamp with time zone',
+      'timestamp',
+      ConvertTimestampsToTimestamptz1783000200000.ORIGINAL_TIMESTAMP_COLUMNS,
+    );
   }
 
   private async convert(
     queryRunner: QueryRunner,
     fromType: string,
     toType: string,
+    columns?: ReadonlyArray<readonly [string, string]>,
   ): Promise<void> {
     if (queryRunner.connection.options.type !== 'postgres') return;
+
+    if (columns) {
+      const targets = columns
+        .map(([table, column]) => `('${table}', '${column}')`)
+        .join(',\n          ');
+
+      await queryRunner.query(`
+        DO $$
+        DECLARE col record;
+        BEGIN
+          FOR col IN
+            SELECT target.table_name, target.column_name
+            FROM (VALUES
+              ${targets}
+            ) AS target(table_name, column_name)
+            JOIN information_schema.columns c
+              ON c.table_schema = current_schema()
+              AND c.table_name = target.table_name
+              AND c.column_name = target.column_name
+            JOIN information_schema.tables t
+              ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+            WHERE t.table_type = 'BASE TABLE'
+              AND c.data_type = '${fromType}'
+          LOOP
+            EXECUTE format(
+              'ALTER TABLE %I ALTER COLUMN %I TYPE ${toType} USING %I AT TIME ZONE ''UTC''',
+              col.table_name, col.column_name, col.column_name
+            );
+          END LOOP;
+        END
+        $$;
+      `);
+      return;
+    }
 
     await queryRunner.query(`
       DO $$

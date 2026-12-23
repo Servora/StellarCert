@@ -14,6 +14,7 @@ describe('CertificateTransferService', () => {
   let auditService: any;
   let notificationsService: any;
   let logger: any;
+  let webhooksService: any;
   let userRepo: any;
   let emailService: any;
   let users: any[];
@@ -69,6 +70,10 @@ describe('CertificateTransferService', () => {
       error: jest.fn(),
     };
 
+    webhooksService = {
+      triggerEvent: jest.fn().mockResolvedValue(undefined),
+    };
+
     userRepo = {
       findOne: jest.fn(({ where }: any) => {
         if (!where) return Promise.resolve(null);
@@ -95,6 +100,7 @@ describe('CertificateTransferService', () => {
       auditService,
       notificationsService,
       logger,
+      webhooksService,
       userRepo,
       emailService,
     );
@@ -558,6 +564,7 @@ describe('CertificateTransferService', () => {
         auditService,
         notificationsService,
         logger,
+        webhooksService,
         userRepo,
         emailService,
         emailQueueService,

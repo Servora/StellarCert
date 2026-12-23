@@ -9,7 +9,7 @@ import { WebhookEvent } from '../../webhooks/entities/webhook-subscription.entit
 
 describe('CertificateVerificationService', () => {
   let service: CertificateVerificationService;
-  let certificateRepository: { createQueryBuilder: jest.Mock };
+  let certificateRepository: { createQueryBuilder: jest.Mock; save: jest.Mock };
   let verificationRepository: { save: jest.Mock; find: jest.Mock };
   let webhooksService: { triggerEvent: jest.Mock };
   let queryBuilder: {
@@ -29,6 +29,7 @@ describe('CertificateVerificationService', () => {
 
     certificateRepository = {
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+      save: jest.fn().mockImplementation((cert) => Promise.resolve(cert)),
     };
 
     verificationRepository = {
@@ -68,12 +69,12 @@ describe('CertificateVerificationService', () => {
   });
 
   it('persists a successful verification and triggers webhook when certificate is found', async () => {
-    const certificate = {
+    const certificate = Object.assign(new Certificate(), {
       id: 'cert-1',
       issuerId: 'issuer-1',
       recipientEmail: 'recipient@example.com',
       verificationCode: 'VALID-CODE',
-    } as Certificate;
+    });
 
     queryBuilder.getOne.mockResolvedValue(certificate);
 

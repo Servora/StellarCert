@@ -709,7 +709,7 @@ export class ContractEventIndexerService {
         to: cert.recipientEmail,
         recipientName: cert.recipientName || 'Recipient',
         certificateId: cert.certificateId || cert.id,
-        certificateName: cert.title,
+        certificateTitle: cert.title,
       };
       await this.deliverEmail(
         'on-chain transfer completed email',

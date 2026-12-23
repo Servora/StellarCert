@@ -188,8 +188,7 @@ export class UserAuthService {
       },
     );
 
-    const refreshSecret =
-      this.configService.get<string>('JWT_REFRESH_SECRET');
+    const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
     if (!refreshSecret) {
       throw new Error('JWT_REFRESH_SECRET must be configured');
     }
@@ -205,14 +204,14 @@ export class UserAuthService {
         expiresIn: this.configService.get<string>(
           'JWT_REFRESH_EXPIRES_IN',
           '7d',
-        ),
+        ) as any,
       },
     );
 
     // Store refresh token, expiring the DB record when the token itself does.
-    const decodedRefreshToken = this.jwtService.decode(refreshToken) as {
+    const decodedRefreshToken = this.jwtService.decode<{
       exp?: number;
-    } | null;
+    }>(refreshToken);
     const refreshTokenExpires = decodedRefreshToken?.exp
       ? new Date(decodedRefreshToken.exp * 1000)
       : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);

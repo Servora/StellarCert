@@ -188,16 +188,34 @@ export class UserAuthService {
       },
     );
 
+    const refreshSecret =
+      this.configService.get<string>('JWT_REFRESH_SECRET');
+    if (!refreshSecret) {
+      throw new Error('JWT_REFRESH_SECRET must be configured');
+    }
+
+    // The injected JwtService is configured with JWT_ACCESS_SECRET by
+    // AuthModule, so the refresh token must be signed with its own secret
+    // explicitly or verifyRefreshToken (which uses JWT_REFRESH_SECRET) will
+    // reject it as soon as the two secrets differ.
     const refreshToken = this.jwtService.sign(
       { ...payload, jti: crypto.randomUUID() },
       {
-        expiresIn: '7d',
+        secret: refreshSecret,
+        expiresIn: this.configService.get<string>(
+          'JWT_REFRESH_EXPIRES_IN',
+          '7d',
+        ),
       },
     );
 
-    // Store refresh token
-    const refreshTokenExpires = new Date();
-    refreshTokenExpires.setDate(refreshTokenExpires.getDate() + 7);
+    // Store refresh token, expiring the DB record when the token itself does.
+    const decodedRefreshToken = this.jwtService.decode(refreshToken) as {
+      exp?: number;
+    } | null;
+    const refreshTokenExpires = decodedRefreshToken?.exp
+      ? new Date(decodedRefreshToken.exp * 1000)
+      : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
     const hashedRefreshToken = await bcrypt.hash(
       refreshToken,

@@ -3,24 +3,44 @@ import {
   CanActivate,
   ExecutionContext,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
-import { UserRole } from '../../users/entities/user.entity';
+import { Reflector } from '@nestjs/core';
+import { DataSource } from 'typeorm';
+import { ROLES_KEY } from '../../../common/decorators/roles.decorator';
+import { User, UserRole } from '../../users/entities/user.entity';
 
 /**
- * Enforces that ISSUER and ADMIN users have 2FA enabled before accessing
- * protected resources.  Apply this guard after JwtAuthGuard.
+ * On routes restricted to ISSUER or ADMIN, requires those users to have 2FA
+ * enabled. Must run after JwtAuthGuard.
  */
 @Injectable()
 export class TwoFactorGuard implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
+  constructor(
+    private readonly reflector: Reflector,
+    @Optional() private readonly dataSource?: DataSource,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const roles = this.reflector.getAllAndOverride<UserRole[]>(ROLES_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    const isPrivileged = (role: UserRole) =>
+      role === UserRole.ISSUER || role === UserRole.ADMIN;
+
+    if (!roles?.some(isPrivileged)) return true;
+
     const { user } = context.switchToHttp().getRequest();
-
     if (!user) return false;
+    if (!isPrivileged(user.role)) return true;
 
-    const requiresTwoFactor =
-      user.role === UserRole.ISSUER || user.role === UserRole.ADMIN;
+    const record = await this.dataSource?.getRepository(User).findOne({
+      where: { id: user.id },
+      select: { id: true, twoFactorEnabled: true },
+    });
 
-    if (requiresTwoFactor && !user.twoFactorEnabled) {
+    if (!record?.twoFactorEnabled) {
       throw new ForbiddenException(
         '2FA must be enabled for issuer and admin accounts',
       );

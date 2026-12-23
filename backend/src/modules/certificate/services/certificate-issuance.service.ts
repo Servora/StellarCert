@@ -8,7 +8,10 @@ import { DuplicateDetectionConfig } from '../interfaces/duplicate-detection.inte
 import { WebhooksService } from '../../webhooks/webhooks.service';
 import { WebhookEvent } from '../../webhooks/entities/webhook-subscription.entity';
 import { MetadataSchemaService } from '../../metadata-schema/services/metadata-schema.service';
-import { CryptoUtils } from '../../../common/utils/crypto.utils';
+import {
+  generateUniqueCertificateId,
+  generateUniqueVerificationCode,
+} from '../utils/certificate-identifiers';
 
 @Injectable()
 export class CertificateIssuanceService {
@@ -77,10 +80,12 @@ export class CertificateIssuanceService {
     await queryRunner.startTransaction();
 
     try {
-      const certificateId = await this.generateCertificateId();
+      const certificateId = await generateUniqueCertificateId(
+        this.certificateRepository,
+      );
       const verificationCode =
         createCertificateDto.verificationCode ||
-        (await this.generateVerificationCode());
+        (await generateUniqueVerificationCode(this.certificateRepository));
       const certificate = queryRunner.manager.create(Certificate, {
         ...createCertificateDto,
         certificateId,
@@ -139,37 +144,5 @@ export class CertificateIssuanceService {
     const expiry = new Date();
     expiry.setFullYear(expiry.getFullYear() + 1); // Default 1 year expiry
     return expiry;
-  }
-
-  private async generateVerificationCode(): Promise<string> {
-    const maxRetries = 10;
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
-      const code = CryptoUtils.generateAlphanumericCode(8);
-      const exists = await this.certificateRepository.findOne({
-        where: { verificationCode: code },
-        select: ['id'],
-      });
-      if (!exists) return code;
-    }
-    throw new ConflictException(
-      'Failed to generate a unique verification code after multiple attempts',
-    );
-  }
-
-  private async generateCertificateId(): Promise<string> {
-    const year = new Date().getFullYear();
-    const maxRetries = 10;
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
-      const suffix = CryptoUtils.generateAlphanumericCode(8);
-      const certificateId = `CERT-${year}-${suffix}`;
-      const exists = await this.certificateRepository.findOne({
-        where: { certificateId },
-        select: ['id'],
-      });
-      if (!exists) return certificateId;
-    }
-    throw new ConflictException(
-      'Failed to generate a unique certificate ID after multiple attempts',
-    );
   }
 }

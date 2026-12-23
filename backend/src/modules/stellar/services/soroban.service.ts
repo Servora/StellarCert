@@ -60,6 +60,7 @@ export class SorobanService implements OnModuleInit {
   private server: any;
   private networkPassphrase: string;
   private adminKeypair: Keypair;
+  private issuerKeypair?: Keypair;
   private certificateContractId: string;
   private multisigContractId: string;
   private crlContractId: string;
@@ -77,6 +78,9 @@ export class SorobanService implements OnModuleInit {
     const rpcUrl = this.configService.get<string>('SOROBAN_RPC_URL');
     const network = this.configService.get<string>('STELLAR_NETWORK');
     const adminSecret = this.configService.get<string>('SOROBAN_ADMIN_SECRET');
+    const issuerSecret = this.configService.get<string>(
+      'STELLAR_ISSUER_SECRET_KEY',
+    );
     this.certificateContractId =
       this.configService.get<string>('CERTIFICATE_CONTRACT_ID') || '';
     this.multisigContractId =
@@ -101,6 +105,14 @@ export class SorobanService implements OnModuleInit {
       this.adminKeypair = Keypair.fromSecret(adminSecret);
     } catch (e) {
       this.logger.error('Invalid Soroban Admin Secret Key provided.');
+    }
+
+    if (issuerSecret) {
+      try {
+        this.issuerKeypair = Keypair.fromSecret(issuerSecret);
+      } catch (e) {
+        this.logger.error('Invalid Stellar Issuer Secret Key provided.');
+      }
     }
 
     this.logger.log(`SorobanService initialized on ${network}`);
@@ -258,9 +270,7 @@ export class SorobanService implements OnModuleInit {
       return txResponse.status === 'SUCCESS';
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(
-        `Add issuer failed: ${message} (fee: ${fee} stroops)`,
-      );
+      this.logger.error(`Add issuer failed: ${message} (fee: ${fee} stroops)`);
       return false;
     }
   }
@@ -289,7 +299,6 @@ export class SorobanService implements OnModuleInit {
       const issuer = Address.fromString(issuerAddress);
       const owner = Address.fromString(ownerAddress);
 
-      // Get issuer's keypair for signing (this would need to be passed or retrieved)
       const issuerKeypair = this.getIssuerKeypair(issuerAddress);
       const sourceAccount = await this.server.getAccount(
         issuerKeypair.publicKey(),
@@ -561,12 +570,22 @@ export class SorobanService implements OnModuleInit {
   }
 
   /**
-   * Helper method to get issuer keypair (this would need proper key management)
+   * Resolve the signing keypair for an issuer. Certificate transactions are
+   * signed only by the configured issuer key, and only when it controls the
+   * requested issuer address — never by falling back to the admin key.
    */
   private getIssuerKeypair(issuerAddress: string): Keypair {
-    // This is a placeholder - in production, you'd have proper key management
-    // For now, we'll assume the admin keypair is used for all operations
-    return this.adminKeypair;
+    if (!this.issuerKeypair) {
+      throw new Error(
+        'Issuer signing key is not configured (set STELLAR_ISSUER_SECRET_KEY).',
+      );
+    }
+    if (this.issuerKeypair.publicKey() !== issuerAddress) {
+      throw new Error(
+        `Configured issuer signing key does not match issuer address ${issuerAddress}.`,
+      );
+    }
+    return this.issuerKeypair;
   }
 
   /**

@@ -29,6 +29,8 @@ describe('JwtAuthGuard request log context', () => {
       context: { correlationId: 'corr-1' } as LogContext,
     };
     const executionContext = {
+      getHandler: () => ({}),
+      getClass: () => ({}),
       switchToHttp: () => ({
         getRequest: () => request,
       }),

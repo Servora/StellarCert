@@ -41,6 +41,7 @@ interface AccessTokenPayload {
   email: string;
   role: string;
   ver?: number;
+  type?: string;
 }
 
 interface CachedUserState {
@@ -115,6 +116,13 @@ export class JwtAuthGuard implements CanActivate {
         throw new AuthException(ErrorCode.TOKEN_EXPIRED, 'Token has expired');
       }
       throw new AuthException(ErrorCode.TOKEN_INVALID, 'Invalid token');
+    }
+
+    // Pre-auth tokens share JWT_ACCESS_SECRET with access tokens but must only
+    // be accepted by the 2FA verification endpoint. Tokens without a type are
+    // legacy access tokens and stay valid until they expire.
+    if (payload.type !== undefined && payload.type !== 'access') {
+      throw new AuthException(ErrorCode.TOKEN_INVALID, 'Invalid token type');
     }
 
     if (await this.isBlacklisted(token)) {

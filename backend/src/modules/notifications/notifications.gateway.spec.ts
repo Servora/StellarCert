@@ -156,6 +156,80 @@ describe('NotificationsGateway session re-validation', () => {
     expect(jwt.verifyAccessToken).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects a handshake token whose ver is behind the user tokenVersion', async () => {
+    jwt.verifyAccessToken.mockResolvedValue({ sub: 'user-1', ver: 1 });
+    users.findOneById.mockResolvedValue({
+      id: 'user-1',
+      status: UserStatus.ACTIVE,
+      tokenVersion: 2,
+    });
+    const socket = makeSocket();
+
+    await gateway.handleConnection(socket as never);
+
+    expect(socket.join).not.toHaveBeenCalled();
+    expect(socket.disconnect).toHaveBeenCalled();
+  });
+
+  it('accepts a handshake token whose ver matches the user tokenVersion', async () => {
+    jwt.verifyAccessToken.mockResolvedValue({ sub: 'user-1', ver: 2 });
+    users.findOneById.mockResolvedValue({
+      id: 'user-1',
+      status: UserStatus.ACTIVE,
+      tokenVersion: 2,
+    });
+    const socket = makeSocket();
+
+    await gateway.handleConnection(socket as never);
+
+    expect(socket.join).toHaveBeenCalledWith('user_user-1');
+    expect(socket.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('rejects a handshake when the account is deactivated via isActive', async () => {
+    users.findOneById.mockResolvedValue({
+      id: 'user-1',
+      status: UserStatus.ACTIVE,
+      isActive: false,
+    });
+    const socket = makeSocket();
+
+    await gateway.handleConnection(socket as never);
+
+    expect(socket.join).not.toHaveBeenCalled();
+    expect(socket.disconnect).toHaveBeenCalled();
+  });
+
+  it('disconnects an open socket after sign out everywhere bumps tokenVersion', async () => {
+    const socket = await connect();
+    jwt.verifyAccessToken.mockResolvedValue({ sub: 'user-1', ver: 1 });
+    users.findOneById.mockResolvedValue({
+      id: 'user-1',
+      status: UserStatus.ACTIVE,
+      tokenVersion: 2,
+    });
+
+    await jest.advanceTimersByTimeAsync(INTERVAL);
+
+    expect(socket.emit).toHaveBeenCalledWith('sessionRevoked', {
+      reason: 'session_revoked',
+    });
+    expect(socket.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('disconnects an open socket when isActive becomes false', async () => {
+    const socket = await connect();
+    users.findOneById.mockResolvedValue({
+      id: 'user-1',
+      status: UserStatus.ACTIVE,
+      isActive: false,
+    });
+
+    await jest.advanceTimersByTimeAsync(INTERVAL);
+
+    expect(socket.disconnect).toHaveBeenCalledWith(true);
+  });
+
   it('does not start checking a connection that failed the handshake', async () => {
     const socket = makeSocket();
     jwt.verifyAccessToken.mockRejectedValue(new Error('bad token'));

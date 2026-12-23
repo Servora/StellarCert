@@ -14,6 +14,7 @@ import { ErrorCode } from '../constants/error-codes';
 import { Request } from 'express';
 import { JwtManagementService } from '../../modules/auth/services/jwt.service';
 import { User, UserStatus } from '../../modules/users/entities/user.entity';
+import { LogContext } from '../logging/logging.service';
 
 /**
  * Canonical shape attached to `req.user` by JwtAuthGuard.
@@ -32,6 +33,7 @@ export interface AuthenticatedUser {
 
 interface RequestWithUser extends Request {
   user: AuthenticatedUser;
+  context?: LogContext;
 }
 
 interface AccessTokenPayload {
@@ -144,6 +146,12 @@ export class JwtAuthGuard implements CanActivate {
       role: payload.role,
       tokenVersion,
     };
+
+    // CorrelationIdMiddleware runs before guards, so attach the authenticated
+    // user to the shared request log context for downstream logs.
+    if (request.context) {
+      request.context.userId = request.user.id;
+    }
 
     return true;
   }

@@ -40,15 +40,14 @@ describe('CorrelationIdMiddleware', () => {
 
   it('reuses one request context for request and response logs', () => {
     const request = createRequest();
-    request.user = { id: 'user-42' };
     const response = createResponse();
     const next = jest.fn();
     const createContext = jest.spyOn(loggingService, 'createContext');
 
     middleware.use(request, response, next);
 
-    expect(createContext).toHaveBeenCalledWith({ userId: 'user-42' });
-    expect(request.context?.userId).toBe('user-42');
+    expect(createContext).toHaveBeenCalledWith({});
+    expect(request.context?.userId).toBeUndefined();
     expect(request.context?.correlationId).toEqual(
       expect.stringMatching(
         /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
@@ -69,20 +68,22 @@ describe('CorrelationIdMiddleware', () => {
       'x-request-id',
       request.context?.requestId,
     );
-    expect(loggingService.log).toHaveBeenNthCalledWith(
-      1,
-      'GET /certificates - Request started',
-      request.context,
-    );
+    expect(loggingService.log).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledTimes(1);
+
+    // Guards run after middleware and attach the authenticated user.
+    request.user = { id: 'user-42' };
+    request.context!.userId = 'user-42';
 
     response.send('payload');
 
+    expect(loggingService.log).toHaveBeenCalledTimes(1);
     expect(loggingService.log).toHaveBeenNthCalledWith(
-      2,
+      1,
       'GET /certificates - Response sent with status 200',
       request.context,
     );
+    expect(request.context?.userId).toBe('user-42');
   });
 
   it('passes supplied IDs through the shared context factory', () => {

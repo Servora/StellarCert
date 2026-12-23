@@ -28,6 +28,11 @@ export class LoggingInterceptor implements NestInterceptor {
     const context_obj = request.context;
     const startTime = Date.now();
 
+    this.loggingService.log(
+      `${method} ${request.path} - Request started`,
+      context_obj,
+    );
+
     return next.handle().pipe(
       tap(
         () => {

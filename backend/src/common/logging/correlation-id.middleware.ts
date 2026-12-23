@@ -36,11 +36,8 @@ export class CorrelationIdMiddleware implements NestMiddleware {
     res.setHeader('x-correlation-id', requestCorrelationId as string);
     res.setHeader('x-request-id', context.requestId as string);
 
-    // Log request
-    this.loggingService.log(
-      `${req.method} ${req.path} - Request started`,
-      context,
-    );
+    // The JWT guard fills in context.userId once req.user is authenticated;
+    // request start is logged by LoggingInterceptor after guards run.
 
     // Hook into response to log completion
     const originalSend = res.send.bind(res);

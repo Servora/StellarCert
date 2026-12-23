@@ -277,6 +277,48 @@ describe('DuplicateDetectionService', () => {
       expect(report.timeRange.start).toBe(startDate);
       expect(report.timeRange.end).toBe(endDate);
       expect(report.duplicates).toHaveLength(1);
+      expect(report.duplicatesByType).toEqual({ fuzzy: 1 });
+      expect(report.duplicates[0].matchType).toBe('fuzzy');
+    });
+
+    it('should classify duplicates with duplicateOfId as exact and others as fuzzy', async () => {
+      const exactDuplicate = {
+        ...mockCertificate,
+        id: 'cert-exact',
+        isDuplicate: true,
+        duplicateOfId: 'cert-original',
+      };
+      const fuzzyDuplicate = {
+        ...mockCertificate,
+        id: 'cert-fuzzy',
+        isDuplicate: true,
+        duplicateOfId: undefined,
+      };
+      const queryBuilder = {
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([exactDuplicate, fuzzyDuplicate]),
+      };
+
+      mockRepository.createQueryBuilder.mockReturnValue(queryBuilder);
+
+      const report = await service.generateDuplicateReport(
+        new Date('2024-01-01'),
+        new Date('2024-12-31'),
+      );
+
+      expect(report.totalDuplicates).toBe(2);
+      expect(report.duplicatesByType).toEqual({ exact: 1, fuzzy: 1 });
+      expect(
+        report.duplicates.map((duplicate) => [
+          duplicate.certificateId,
+          duplicate.matchType,
+        ]),
+      ).toEqual([
+        ['cert-exact', 'exact'],
+        ['cert-fuzzy', 'fuzzy'],
+      ]);
     });
   });
 

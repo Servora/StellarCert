@@ -42,10 +42,12 @@ describe('CertificateService', () => {
   const certificateRepository = {
     update: jest.fn(),
     save: jest.fn(),
+    findOne: jest.fn(),
     createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
   };
   const verificationRepository = { find: jest.fn().mockResolvedValue([]) };
-  const duplicateDetectionService = {};
+  const duplicateDetectionService = { checkForDuplicates: jest.fn() };
+  const mockDataSource = { createQueryRunner: jest.fn() };
   const webhooksService = {
     triggerEvent: jest.fn(),
   };
@@ -99,7 +101,7 @@ describe('CertificateService', () => {
         },
         {
           provide: DataSource,
-          useValue: {},
+          useValue: mockDataSource,
         },
         {
           provide: SorobanService,
@@ -988,6 +990,71 @@ describe('CertificateService', () => {
       } finally {
         createSpy.mockRestore();
       }
+    });
+  });
+
+  describe('duplicate linkage (#1491)', () => {
+    it('stores the best matching certificate id on an overridden duplicate', async () => {
+      duplicateDetectionService.checkForDuplicates.mockResolvedValueOnce({
+        isDuplicate: true,
+        confidence: 0.95,
+        action: 'warn',
+        matches: [
+          {
+            certificateId: 'cert-original-lower',
+            similarityScore: 0.8,
+            matchType: 'fuzzy_name',
+          },
+          {
+            certificateId: 'cert-original-best',
+            similarityScore: 0.99,
+            matchType: 'exact',
+          },
+        ],
+      });
+      certificateRepository.findOne.mockResolvedValue(null);
+      const manager = {
+        create: jest.fn((_entity, data) => ({ ...data })),
+        save: jest.fn(async (entity) => {
+          if (!entity.id) entity.id = 'cert-new';
+          return entity;
+        }),
+        increment: jest.fn(),
+      };
+      const queryRunner = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        isTransactionActive: true,
+        manager,
+      };
+      mockDataSource.createQueryRunner.mockReturnValue(queryRunner);
+
+      const result = await service.create(
+        {
+          issuerId: 'issuer-1',
+          recipientId: 'recipient-1',
+          recipientEmail: 'john.doe@example.com',
+          recipientName: 'John Doe',
+          title: 'JavaScript Fundamentals',
+        } as any,
+        {
+          enabled: true,
+          defaultAction: 'warn',
+          allowOverride: true,
+          requireAdminApproval: false,
+          logDuplicates: true,
+          rules: [],
+        },
+        'Approved re-issuance',
+      );
+
+      expect(result.isDuplicate).toBe(true);
+      expect(result.overrideReason).toBe('Approved re-issuance');
+      expect(result.duplicateOfId).toBe('cert-original-best');
+      expect(manager.save).toHaveBeenCalledTimes(2);
     });
   });
 });

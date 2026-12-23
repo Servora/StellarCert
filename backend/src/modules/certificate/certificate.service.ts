@@ -127,6 +127,7 @@ export class CertificateService {
     }
 
     // Check for duplicates if config is provided
+    let duplicateOfId: string | undefined;
     if (duplicateConfig?.enabled) {
       const duplicateCheck =
         await this.duplicateDetectionService.checkForDuplicates(
@@ -135,6 +136,15 @@ export class CertificateService {
         );
 
       if (duplicateCheck.isDuplicate) {
+        const bestMatch = (duplicateCheck.matches ?? []).reduce(
+          (best, match) =>
+            !best || match.similarityScore > best.similarityScore
+              ? match
+              : best,
+          undefined as (typeof duplicateCheck.matches)[number] | undefined,
+        );
+        duplicateOfId = bestMatch?.certificateId;
+
         if (duplicateCheck.action === 'block') {
           throw new ConflictException({
             message: 'Certificate issuance blocked due to potential duplicate',
@@ -194,6 +204,7 @@ export class CertificateService {
       // If this was an override, mark it appropriately
       if (overrideReason) {
         savedCertificate.isDuplicate = true;
+        savedCertificate.duplicateOfId = duplicateOfId;
         savedCertificate.overrideReason = overrideReason;
         await queryRunner.manager.save(savedCertificate);
       }

@@ -263,6 +263,25 @@ describe('AuthController e2e (Auth Flow Smoke Tests)', () => {
       expect(backupCodes.length).toBeGreaterThan(0);
     });
 
+    it(
+      'rejects the pre-auth token on JwtAuthGuard-protected routes (#1460)',
+      async () => {
+        const login = await request(app.getHttpServer())
+          .post('/api/v1/auth/login')
+          .send({
+            email: twoFactorUser.email,
+            password: twoFactorUser.password,
+          })
+          .expect(200);
+        expect(login.body.data.requires2FA).toBe(true);
+
+        await request(app.getHttpServer())
+          .get('/api/v1/auth/sessions')
+          .set('Authorization', `Bearer ${login.body.data.preAuthToken}`)
+          .expect(401);
+      },
+    );
+
     it('mints revocable-version tokens after sign out everywhere and allows refresh', async () => {
       await request(app.getHttpServer())
         .delete('/api/v1/auth/sessions')

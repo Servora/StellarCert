@@ -1,6 +1,18 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
 import { NextFunction, Request, Response } from 'express';
 
+/**
+ * The single server-side input sanitization layer, applied to every route by
+ * `SecurityModule`. It strips `<script>` blocks and control characters from
+ * body, query and params strings.
+ *
+ * It deliberately does NOT HTML-escape input: escaping belongs at output time
+ * in the rendering layer, and escaping on the way in would corrupt stored data
+ * (names, descriptions, URLs) and double-escape anything rendered later. An
+ * earlier `SanitizeInputPipe` that HTML-escaped every string was never
+ * registered and has been removed so audits of the XSS defences see one
+ * mechanism, not two.
+ */
 @Injectable()
 export class InputSanitizationMiddleware implements NestMiddleware {
   use(req: Request, _res: Response, next: NextFunction): void {

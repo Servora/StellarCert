@@ -155,8 +155,8 @@ describe('WebhooksService delivery is best-effort', () => {
 
       expect(findSubscriptions).toHaveBeenCalledWith({
         where: [
-          { issuerId: 'issuer-1', consecutiveFailures: expect.anything() },
-          { issuerId: 'issuer-1', isActive: false },
+          { issuerId: 'issuer-1', consecutiveFailures: MoreThan(0) },
+          { issuerId: 'issuer-1', isActive: false, consecutiveFailures: MoreThan(0) },
         ],
         order: { consecutiveFailures: 'DESC' },
       });

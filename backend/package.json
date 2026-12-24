@@ -99,7 +99,7 @@
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-prettier": "^5.5.7",
-    "globals": "^16.0.0",
+    "globals": "^17.15.0",
     "jest": "^30.5.2",
     "prettier": "^3.10.1",
     "source-map-support": "^0.5.21",

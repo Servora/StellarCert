@@ -246,10 +246,14 @@ export class MultisigController {
   @Get('config/:issuer')
   @Roles(UserRole.ADMIN, UserRole.ISSUER, UserRole.USER)
   async getMultisigConfig(
+    @CurrentUser() user: User,
     @Param('issuer') issuer: string,
   ): Promise<MultisigConfig> {
     try {
-      const config = await this.multisigService.getMultisigConfig(issuer);
+      const config = await this.multisigService.getMultisigConfig(
+        issuer,
+        user.stellarPublicKey,
+      );
       return config;
     } catch (error) {
       this.logger.error(

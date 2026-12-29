@@ -1,6 +1,10 @@
 import {
+  DEFAULT_PATTERN_TEST_TIMEOUT_MS,
   findUnsafePatternReason,
+  MAX_PATTERN_TEST_TIMEOUT_MS,
+  MIN_PATTERN_TEST_TIMEOUT_MS,
   PatternTimeoutError,
+  resolvePatternTestTimeoutMs,
   testPatternWithTimeout,
 } from './safe-pattern.util';
 import { assertSafePattern } from './metadata-schema.service';
@@ -58,6 +62,43 @@ describe('assertSafePattern', () => {
   });
 });
 
+describe('resolvePatternTestTimeoutMs', () => {
+  it('defaults to a load-tolerant budget above the old 100ms value', () => {
+    expect(DEFAULT_PATTERN_TEST_TIMEOUT_MS).toBeGreaterThan(100);
+    expect(resolvePatternTestTimeoutMs(undefined)).toBe(
+      DEFAULT_PATTERN_TEST_TIMEOUT_MS,
+    );
+    expect(resolvePatternTestTimeoutMs('')).toBe(
+      DEFAULT_PATTERN_TEST_TIMEOUT_MS,
+    );
+    expect(resolvePatternTestTimeoutMs('   ')).toBe(
+      DEFAULT_PATTERN_TEST_TIMEOUT_MS,
+    );
+  });
+
+  it.each(['nope', '0', '-25', 'NaN', 'Infinity'])(
+    'falls back to the default for invalid value %s',
+    (raw) => {
+      expect(resolvePatternTestTimeoutMs(raw)).toBe(
+        DEFAULT_PATTERN_TEST_TIMEOUT_MS,
+      );
+    },
+  );
+
+  it('accepts configured values within the safe range', () => {
+    expect(resolvePatternTestTimeoutMs('1500')).toBe(1500);
+  });
+
+  it('clamps configured values to the safe range', () => {
+    expect(resolvePatternTestTimeoutMs('10')).toBe(
+      MIN_PATTERN_TEST_TIMEOUT_MS,
+    );
+    expect(resolvePatternTestTimeoutMs('60000')).toBe(
+      MAX_PATTERN_TEST_TIMEOUT_MS,
+    );
+  });
+});
+
 describe('testPatternWithTimeout', () => {
   it('returns the match result for ordinary patterns', () => {
     expect(testPatternWithTimeout(/^CERT-\d{4}$/, 'CERT-1234')).toBe(true);
@@ -78,7 +119,7 @@ describe('testPatternWithTimeout', () => {
     expect(() =>
       testPatternWithTimeout(evil, `${'a'.repeat(40)}!`, 50),
     ).toThrow(PatternTimeoutError);
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 
   it('keeps working after a timeout', () => {

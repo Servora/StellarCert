@@ -207,7 +207,7 @@ describe("VerifyCertificate QR scanner integration", () => {
 
     expect(screen.queryByTestId("qr-scanner-modal")).not.toBeInTheDocument();
     const serialInput = screen.getByLabelText(
-      /Certificate Serial Number/i,
+      /Certificate Verification Code/i,
     ) as HTMLInputElement;
     expect(serialInput.value).toBe("MOCK-SCANNED-ID");
   });
@@ -225,7 +225,7 @@ describe("VerifyCertificate committed-serial verification", () => {
       routerEntries: ["/verify"],
     });
 
-    const input = screen.getByLabelText(/Certificate Serial Number/i);
+    const input = screen.getByLabelText(/Certificate Verification Code/i);
     for (const partial of ["CE", "CERT", "CERT-12", "CERT-123"]) {
       fireEvent.change(input, { target: { value: partial } });
     }
@@ -263,7 +263,7 @@ describe("VerifyCertificate committed-serial verification", () => {
 
     await waitFor(() => expect(verifyMock).toHaveBeenCalledWith("CERT-789"));
     const serialInput = screen.getByLabelText(
-      /Certificate Serial Number/i,
+      /Certificate Verification Code/i,
     ) as HTMLInputElement;
     expect(serialInput.value).toBe("CERT-789");
   });

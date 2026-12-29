@@ -1,3 +1,17 @@
+# Stellar Services
+
+## Soroban fee estimation
+
+`SorobanService` estimates a dynamic inclusion fee from the RPC `getFeeStats`
+endpoint for every contract transaction (`deployContract`,
+`initializeCertificateContract`, `addIssuer`, `issueCertificate`,
+`revokeCertificate`, `getCertificate`, and `initMultisigConfig`). It prefers the
+`p95` Soroban inclusion-fee estimate so transactions remain competitive during
+fee surges, falls back through other percentiles when needed, and uses the
+100-stroop network minimum with a warning if fee stats are unavailable. Failure
+logs include the fee used so operators can tell when congestion contributed to a
+failed transaction.
+
 # Stellar Address Validation Module
 
 This module provides comprehensive Stellar address validation services for the StellarCert backend application.

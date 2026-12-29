@@ -167,15 +167,43 @@ export class MetricsService {
   }
 
   /**
-   * Normalize route path to avoid high cardinality
+   * Normalize route path to avoid high cardinality.
+   *
+   * Dynamic path parameters are replaced with stable placeholders before they
+   * become Prometheus label values: UUIDs ({uuid}), numeric IDs ({id}), Stellar
+   * hashes ({hash}), and short alphanumeric codes such as certificate
+   * verification and transfer confirmation codes ({code}).
    */
   normalizeRoute(path: string): string {
     // Remove query parameters
     let normalized = path.split('?')[0];
 
-    // Replace numeric IDs with {id} to reduce cardinality
-    normalized = normalized.replace(/\/\d+/g, '/{id}');
-    normalized = normalized.replace(/\/[0-9a-f-]{36}/g, '/{uuid}');
+    // Normalize known public verification and confirmation code routes before
+    // generic ID replacement so codes are not misclassified as numeric IDs.
+    normalized = normalized.replace(
+      /(\/verify\/stellar\/)[^/]+/i,
+      '$1{hash}',
+    );
+    normalized = normalized.replace(
+      /(\/verify\/)(?!stellar(?:\/|$))[^/]+/i,
+      '$1{code}',
+    );
+    normalized = normalized.replace(
+      /(\/(?:confirm|confirmation)\/)[^/]+/i,
+      '$1{code}',
+    );
+
+    // Replace UUIDs and numeric IDs with placeholders.
+    normalized = normalized.replace(
+      /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi,
+      '/{uuid}',
+    );
+    normalized = normalized.replace(/\/\d+(?=\/|$)/g, '/{id}');
+
+    // Collapse any other short alphanumeric code segments (for example
+    // 8-character verification codes or 12-character confirmation codes)
+    // while leaving static lowercase route segments untouched.
+    normalized = normalized.replace(/\/[A-Z0-9]{6,}(?=\/|$)/g, '/{code}');
 
     return normalized;
   }

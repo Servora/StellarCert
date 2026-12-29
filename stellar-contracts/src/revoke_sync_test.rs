@@ -98,6 +98,25 @@ fn revoke_maps_common_reason_strings_onto_crl_codes() {
     );
 }
 
+#[test]
+#[should_panic(
+    expected = "Cannot unrevoke a certificate-contract-mirrored revocation from the CRL alone"
+)]
+fn unrevoke_refuses_a_mirrored_revocation() {
+    let (env, issuer, owner, cert_id, crl_id) = setup();
+    let cert = CertificateContractClient::new(&env, &cert_id);
+    let crl = CRLContractClient::new(&env, &crl_id);
+
+    let id = issue(&env, &cert_id, &issuer, &owner, "cert-mirrored-unrevoke");
+    cert.revoke_certificate(&id, &String::from_str(&env, "Superseded"));
+    assert!(crl.get_revocation_info(&id).unwrap().mirrored);
+
+    // Unrevoking straight on the CRL must refuse: the certificate contract is
+    // still the source of truth and nothing here would flip it back to
+    // Active, so removing only the CRL entry would desync the two.
+    crl.unrevoke_certificate(&issuer, &id);
+}
+
 // ─── Backwards compatibility ──────────────────────────────────────────────────
 
 #[test]

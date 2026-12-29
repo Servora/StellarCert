@@ -674,3 +674,104 @@ fn test_rejected_revocation_emits_no_event() {
     assert!(unauthorized.is_err());
     assert!(env.events().all().events().is_empty());
 }
+
+// ─── Serial numbers and unrevocation ────────────────────────────────────────
+
+#[test]
+fn test_revoke_records_serial_number() {
+    let (env, issuer, cert_contract) = setup();
+    let (_, client) = make_client(&env);
+    client.initialize(&issuer, &cert_contract);
+
+    let cert_id = String::from_str(&env, "CERT-SERIAL");
+    let serial = String::from_str(&env, "SN-12345");
+    client.revoke_certificate(
+        &issuer,
+        &cert_id,
+        &RevocationReason::KeyCompromise,
+        &Some(serial.clone()),
+    );
+
+    let info = client.get_revocation_info(&cert_id).unwrap();
+    assert_eq!(info.serial_number, Some(serial));
+}
+
+#[test]
+fn test_admin_unrevoke_removes_entry_and_rebuilds_crl() {
+    let (env, issuer, cert_contract) = setup();
+    let (_, client) = make_client(&env);
+    client.initialize(&issuer, &cert_contract);
+
+    let admin = Address::generate(&env);
+    client.set_admin(&admin);
+
+    let first = String::from_str(&env, "CERT-001");
+    let second = String::from_str(&env, "CERT-002");
+    client.revoke_certificate(&issuer, &first, &RevocationReason::KeyCompromise, &None);
+    client.revoke_certificate(&issuer, &second, &RevocationReason::CACompromise, &None);
+    let crl_before = client.get_crl_info();
+    assert_eq!(crl_before.revoked_count, 2);
+
+    client.unrevoke_certificate(&admin, &first);
+
+    assert!(!client.is_revoked(&first));
+    assert!(client.get_revocation_info(&first).is_none());
+    assert!(client.is_revoked(&second));
+    assert_eq!(client.get_revoked_count(), 1);
+    let crl_after = client.get_crl_info();
+    assert_eq!(crl_after.revoked_count, 1);
+    assert_eq!(crl_after.crl_number, crl_before.crl_number + 1);
+    assert!(client.verify_certificate(&first).is_valid);
+
+    let remaining = client.get_revoked_certificates(&1, &10);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining.get(0).unwrap().certificate_id, second);
+    assert_eq!(
+        crl_after.merkle_root,
+        hash_to_string(&env, &expected_leaf_hash(&env, "CERT-002"))
+    );
+
+    // A removed certificate can be revoked again and gets a fresh entry.
+    client.revoke_certificate(&issuer, &first, &RevocationReason::Superseded, &None);
+    assert!(client.is_revoked(&first));
+    assert_eq!(client.get_revoked_count(), 2);
+}
+
+#[test]
+fn test_unrevoking_last_entry_restores_empty_merkle_root() {
+    let (env, issuer, cert_contract) = setup();
+    let (_, client) = make_client(&env);
+    client.initialize(&issuer, &cert_contract);
+
+    let cert_id = String::from_str(&env, "CERT-ONLY");
+    client.revoke_certificate(&issuer, &cert_id, &RevocationReason::KeyCompromise, &None);
+    client.unrevoke_certificate(&issuer, &cert_id);
+
+    assert_eq!(client.get_revoked_count(), 0);
+    assert!(!client.is_revoked(&cert_id));
+    let empty_hash: BytesN<32> = env.crypto().sha256(&Bytes::new(&env)).into();
+    assert_eq!(client.get_merkle_root(), hash_to_string(&env, &empty_hash));
+}
+
+#[test]
+#[should_panic(expected = "Only issuer or admin can unrevoke")]
+fn test_unauthorized_unrevoke_panics() {
+    let (env, issuer, cert_contract) = setup();
+    let (_, client) = make_client(&env);
+    client.initialize(&issuer, &cert_contract);
+
+    let cert_id = String::from_str(&env, "CERT-UNAUTH");
+    client.revoke_certificate(&issuer, &cert_id, &RevocationReason::KeyCompromise, &None);
+    let stranger = Address::generate(&env);
+    client.unrevoke_certificate(&stranger, &cert_id);
+}
+
+#[test]
+#[should_panic(expected = "Certificate is not revoked")]
+fn test_unrevoke_unknown_certificate_panics() {
+    let (env, issuer, cert_contract) = setup();
+    let (_, client) = make_client(&env);
+    client.initialize(&issuer, &cert_contract);
+
+    client.unrevoke_certificate(&issuer, &String::from_str(&env, "CERT-MISSING"));
+}

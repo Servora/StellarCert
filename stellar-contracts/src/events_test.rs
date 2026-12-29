@@ -564,7 +564,7 @@ fn admin_propose_and_cancel_emit_proposal_events() {
 
     let created_id = String::from_str(&env, "prop-created");
     let canceled_id = String::from_str(&env, "prop-canceled");
-    let action = AdminAction::Other(String::from_str(&env, "custom_action"));
+    let action = AdminAction::RemoveIssuer(Address::generate(&env));
     let expiry = env.ledger().sequence() + 10;
 
     client.propose_action(&created_id, &admin1, &action);

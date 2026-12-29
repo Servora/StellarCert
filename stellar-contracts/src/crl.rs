@@ -39,6 +39,16 @@ pub struct RevocationInfo {
     pub issuer: Address,
     pub revocation_date: u64,
     pub revoked_by: Address,
+    pub serial_number: Option<String>,
+    /// True when this revocation was mirrored from `CertificateContract`'s own
+    /// `revoke_certificate` (via `revoke_certificate_mirrored`), rather than
+    /// recorded directly on the CRL. `unrevoke_certificate` refuses to touch a
+    /// mirrored entry, because the certificate contract itself is the
+    /// authoritative source of truth for that certificate's status and
+    /// removing the CRL entry alone would desync the two: the CRL would then
+    /// report the certificate as valid while `CertificateContract` still
+    /// reports `Revoked`.
+    pub mirrored: bool,
 }
 
 #[contracttype]
@@ -102,6 +112,32 @@ pub struct CRLRevocationAddedEvent {
     pub next_update: u64,
 }
 
+/// Published when the CRL is re-bound to a different certificate contract
+/// (#1552): topics `("crl", "cert_ctr")`, payload is the old and new address.
+#[contractevent(topics = ["crl", "cert_ctr"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CRLCertContractUpdatedEvent {
+    pub old_contract: Address,
+    pub new_contract: Address,
+    pub updated_by: Address,
+}
+
+/// Emitted when an authorized issuer or admin removes a revocation entry via
+/// [`CRLContract::unrevoke_certificate`].
+#[contractevent(topics = ["crl", "unrevoked"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CRLRevocationRemovedEvent {
+    #[topic]
+    pub certificate_id: String,
+    pub removed_by: Address,
+    pub removed_at: u64,
+    pub revoked_count: u32,
+    pub crl_number: u64,
+    pub merkle_root: String,
+    pub this_update: u64,
+    pub next_update: u64,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DataKey {
@@ -113,6 +149,8 @@ pub(crate) enum DataKey {
     CertContract,
     RevokedCertificate(u32),
     MerkleFrontier,
+    /// Circuit-breaker flag (#1551), kept in instance storage.
+    Paused,
 }
 
 #[contract]
@@ -176,6 +214,7 @@ impl CRLContract {
         reason: RevocationReason,
         serial_number: Option<String>,
     ) {
+        Self::assert_not_paused(&env);
         let issuer = Self::get_issuer(&env);
         // Allow either the configured issuer or an admin to authorize revocations
         let mut authorized = false;
@@ -208,7 +247,14 @@ impl CRLContract {
             panic!("Certificate does not exist");
         }
 
-        Self::record_revocation(&env, &authorizer, &certificate_id, reason, serial_number);
+        Self::record_revocation(
+            &env,
+            &authorizer,
+            &certificate_id,
+            reason,
+            serial_number,
+            false,
+        );
     }
 
     /// Record a revocation mirrored from `CertificateContract::revoke_certificate`.
@@ -239,6 +285,7 @@ impl CRLContract {
         reason: RevocationReason,
         serial_number: Option<String>,
     ) {
+        Self::assert_not_paused(&env);
         let cert_contract: Address = env
             .storage()
             .persistent()
@@ -246,7 +293,14 @@ impl CRLContract {
             .expect("CRL not initialized");
         cert_contract.require_auth();
 
-        Self::record_revocation(&env, &issuer, &certificate_id, reason, serial_number);
+        Self::record_revocation(
+            &env,
+            &issuer,
+            &certificate_id,
+            reason,
+            serial_number,
+            true,
+        );
     }
 
     /// Shared revocation bookkeeping used by both public entry points.
@@ -255,7 +309,8 @@ impl CRLContract {
         revoked_by: &Address,
         certificate_id: &String,
         reason: RevocationReason,
-        _serial_number: Option<String>,
+        serial_number: Option<String>,
+        mirrored: bool,
     ) {
         let issuer = Self::get_issuer(env);
 
@@ -271,6 +326,8 @@ impl CRLContract {
             issuer: issuer.clone(),
             revocation_date: env.ledger().timestamp(),
             revoked_by: revoked_by.clone(),
+            serial_number,
+            mirrored,
         };
 
         Self::set_persistent(env, &revocation_key, &revocation_info);
@@ -307,6 +364,105 @@ impl CRLContract {
             next_update: crl_info.next_update,
         }
         .publish(env);
+    }
+
+    /// Remove a revocation entry, restoring the certificate to valid status.
+    ///
+    /// Only the configured issuer or the CRL admin may unrevoke a certificate.
+    /// The entry is removed from the revocation map and the indexed list, the
+    /// Merkle root is rebuilt from the remaining entries, and the CRL head is
+    /// refreshed so readers and indexers observe the change atomically.
+    pub fn unrevoke_certificate(env: Env, authorizer: Address, certificate_id: String) {
+        let issuer = Self::get_issuer(&env);
+        let mut authorized = authorizer == issuer;
+        if !authorized {
+            if let Some(admin) = Self::get_admin(&env) {
+                if authorizer == admin {
+                    authorized = true;
+                }
+            }
+        }
+        if !authorized {
+            panic!("Only issuer or admin can unrevoke");
+        }
+        authorizer.require_auth();
+
+        let revocation_key = DataKey::Revocation(certificate_id.clone());
+        let revocation_info: RevocationInfo = env
+            .storage()
+            .persistent()
+            .get(&revocation_key)
+            .unwrap_or_else(|| panic!("Certificate is not revoked"));
+
+        // A mirrored revocation's source of truth is `CertificateContract`'s own
+        // status field, not this CRL entry (see `RevocationInfo::mirrored`).
+        // Removing only the CRL-side record would make `is_revoked`/
+        // `verify_certificate` report the certificate as valid while
+        // `CertificateContract::get_certificate` still reports it `Revoked` —
+        // a silent desync between the two sources of truth. There is currently
+        // no cross-contract call back into `CertificateContract` to reinstate
+        // it in lockstep, so mirrored revocations can't be unrevoked here yet.
+        if revocation_info.mirrored {
+            panic!(
+                "Cannot unrevoke a certificate-contract-mirrored revocation from the CRL alone; reinstate it via CertificateContract instead"
+            );
+        }
+
+        let mut crl_info = Self::get_crl_info_internal(&env);
+        let total = crl_info.revoked_count;
+        if total == 0 {
+            panic!("Certificate is not revoked");
+        }
+
+        let mut position: Option<u32> = None;
+        let mut index = 0u32;
+        while index < total {
+            let indexed_id: String = env
+                .storage()
+                .persistent()
+                .get(&DataKey::RevokedCertificate(index))
+                .expect("Revoked certificate index not found");
+            if indexed_id == certificate_id {
+                position = Some(index);
+                break;
+            }
+            index += 1;
+        }
+        let position = position.expect("Revocation index entry not found");
+
+        env.storage().persistent().remove(&revocation_key);
+
+        // Compact the direct-index list so pagination and counts stay contiguous.
+        let mut cursor = position;
+        while cursor + 1 < total {
+            let next_id: String = env
+                .storage()
+                .persistent()
+                .get(&DataKey::RevokedCertificate(cursor + 1))
+                .expect("Revoked certificate index not found");
+            Self::set_persistent(&env, &DataKey::RevokedCertificate(cursor), &next_id);
+            cursor += 1;
+        }
+        env.storage()
+            .persistent()
+            .remove(&DataKey::RevokedCertificate(total - 1));
+
+        crl_info.revoked_count = total - 1;
+        crl_info.merkle_root = Self::rebuild_merkle_root(&env, crl_info.revoked_count);
+        Self::refresh_crl_info(&env, &mut crl_info);
+        Self::set_persistent(&env, &DataKey::Info, &crl_info);
+
+        CRLRevocationRemovedEvent {
+            certificate_id,
+            removed_by: authorizer,
+            removed_at: crl_info.this_update,
+            revoked_count: crl_info.revoked_count,
+            crl_number: crl_info.crl_number,
+            merkle_root: crl_info.merkle_root.clone(),
+            this_update: crl_info.this_update,
+            next_update: crl_info.next_update,
+        }
+        .publish(&env);
     }
 
     pub fn is_revoked(env: Env, certificate_id: String) -> bool {
@@ -443,6 +599,7 @@ impl CRLContract {
     }
 
     pub fn update_crl_metadata(env: Env, next_update: Option<u64>, issuer: Option<Address>) {
+        Self::assert_not_paused(&env);
         let crl_issuer = Self::get_issuer(&env);
 
         // Only the CRL owner or a configured admin may update CRL metadata.
@@ -472,6 +629,48 @@ impl CRLContract {
         Self::set_persistent(&env, &DataKey::Info, &crl_info);
     }
 
+    /// Re-bind the CRL to a redeployed certificate contract (#1552).
+    ///
+    /// `initialize` stores the certificate contract once; this is the only way
+    /// to point the CRL at a new instance afterwards. The CRL issuer must
+    /// authorize the change. Every entry point that reads the binding
+    /// (`revoke_certificate`, `revoke_certificate_mirrored`,
+    /// `is_revocation_confirmed`) uses the new address from the next call on,
+    /// so the previous certificate contract can no longer mirror revocations.
+    ///
+    /// Revocations already recorded stay in the CRL. `is_revocation_confirmed`
+    /// verifies them against the new contract, so it only confirms
+    /// certificates that were migrated to it.
+    pub fn set_cert_contract(env: Env, certificate_contract: Address) {
+        let issuer = Self::get_issuer(&env);
+        issuer.require_auth();
+
+        let current = Self::get_cert_contract(env.clone());
+        if current == certificate_contract {
+            panic!("Certificate contract unchanged");
+        }
+        if certificate_contract == env.current_contract_address() {
+            panic!("CRL cannot be bound to itself");
+        }
+
+        Self::set_persistent(&env, &DataKey::CertContract, &certificate_contract);
+
+        CRLCertContractUpdatedEvent {
+            old_contract: current,
+            new_contract: certificate_contract,
+            updated_by: issuer,
+        }
+        .publish(&env);
+    }
+
+    /// The certificate contract this CRL verifies revocations against.
+    pub fn get_cert_contract(env: Env) -> Address {
+        env.storage()
+            .persistent()
+            .get(&DataKey::CertContract)
+            .expect("CRL not initialized")
+    }
+
     /// Set an admin address that can authorize revocations/unrevocations
     pub fn set_admin(env: Env, admin: Address) {
         let issuer = Self::get_issuer(&env);
@@ -482,6 +681,56 @@ impl CRLContract {
     /// Returns true when the CRL is past its `next_update` and should be refreshed (#1367).
     pub fn needs_update(env: Env) -> bool {
         env.ledger().timestamp() >= Self::get_crl_info_internal(&env).next_update
+    }
+
+    // --- Circuit breaker (#1551) ---
+    //
+    // Mirrors `CertificateContract` (#1365). While paused, every entry point
+    // that adds revocations or rewrites CRL metadata panics with "CRL is
+    // paused": `revoke_certificate`, `revoke_certificate_mirrored` and
+    // `update_crl_metadata`. Because a certificate-contract revocation mirrors
+    // into the CRL atomically, those revocations also revert while the CRL is
+    // paused, so the two ledgers never diverge. `set_admin` and the read-only
+    // views stay available.
+
+    /// Engage the circuit breaker. `caller` must be the CRL issuer or the
+    /// configured admin and must authorize the call. Idempotent.
+    pub fn pause(env: Env, caller: Address) {
+        Self::require_issuer_or_admin(&env, &caller);
+        Self::set_instance(&env, &DataKey::Paused, &true);
+        crate::ContractPausedEvent { admin: caller }.publish(&env);
+    }
+
+    /// Release the circuit breaker. Same authorization as [`Self::pause`].
+    pub fn unpause(env: Env, caller: Address) {
+        Self::require_issuer_or_admin(&env, &caller);
+        Self::set_instance(&env, &DataKey::Paused, &false);
+        crate::ContractUnpausedEvent { admin: caller }.publish(&env);
+    }
+
+    /// Whether the circuit breaker is engaged.
+    pub fn is_paused(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false)
+    }
+
+    fn assert_not_paused(env: &Env) {
+        if Self::is_paused(env.clone()) {
+            panic!("CRL is paused");
+        }
+    }
+
+    fn require_issuer_or_admin(env: &Env, caller: &Address) {
+        let is_issuer = *caller == Self::get_issuer(env);
+        let is_admin = Self::get_admin(env)
+            .map(|admin| admin == *caller)
+            .unwrap_or(false);
+        if !is_issuer && !is_admin {
+            panic!("Only issuer or admin can pause the CRL");
+        }
+        caller.require_auth();
     }
 
     fn get_issuer(env: &Env) -> Address {
@@ -510,6 +759,27 @@ impl CRLContract {
     fn empty_merkle_root(env: &Env) -> String {
         let empty_hash: BytesN<32> = env.crypto().sha256(&Bytes::new(env)).into();
         Self::hash_to_hex(env, &empty_hash)
+    }
+
+    fn rebuild_merkle_root(env: &Env, count: u32) -> String {
+        let frontier = Vec::<Option<BytesN<32>>>::new(env);
+        Self::set_persistent(env, &DataKey::MerkleFrontier, &frontier);
+        if count == 0 {
+            return Self::empty_merkle_root(env);
+        }
+
+        let mut root = Self::empty_merkle_root(env);
+        let mut index = 0u32;
+        while index < count {
+            let certificate_id: String = env
+                .storage()
+                .persistent()
+                .get(&DataKey::RevokedCertificate(index))
+                .expect("Revoked certificate index not found");
+            root = Self::append_merkle_leaf(env, &certificate_id);
+            index += 1;
+        }
+        root
     }
 
     fn append_merkle_leaf(env: &Env, id: &String) -> String {

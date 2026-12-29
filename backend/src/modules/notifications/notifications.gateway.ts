@@ -9,7 +9,7 @@ import { Server, Socket } from 'socket.io';
 import { ConfigService } from '@nestjs/config';
 import { JwtManagementService } from '../auth/services/jwt.service';
 import { UsersService } from '../users/users.service';
-import { UserStatus } from '../users/entities/user.entity';
+import { User, UserStatus } from '../users/entities/user.entity';
 import { Notification } from './entities/notification.entity';
 import { LoggingService } from '../../common/logging/logging.service';
 
@@ -90,13 +90,16 @@ export class NotificationsGateway
 
       // Validate user active status / suspension / existence
       const user = await this.usersService.findOneById(userId);
-      if (
-        !user ||
-        user.status === UserStatus.SUSPENDED ||
-        user.status === UserStatus.INACTIVE
-      ) {
+      if (!this.isActiveUser(user)) {
         this.logger.warn(
           `Rejected WebSocket connection for inactive/suspended user: ${userId}`,
+        );
+        client.disconnect();
+        return;
+      }
+      if ((payload.ver ?? 0) < (user.tokenVersion ?? 0)) {
+        this.logger.warn(
+          `Rejected WebSocket connection for revoked token version: ${userId}`,
         );
         client.disconnect();
         return;
@@ -167,8 +170,11 @@ export class NotificationsGateway
       };
       if (!token || !userId) return this.revoke(client, 'missing credentials');
 
+      let payload: Awaited<
+        ReturnType<JwtManagementService['verifyAccessToken']>
+      >;
       try {
-        await this.jwtManagementService.verifyAccessToken(token);
+        payload = await this.jwtManagementService.verifyAccessToken(token);
       } catch (error) {
         return this.revoke(
           client,
@@ -185,17 +191,26 @@ export class NotificationsGateway
         );
         return true;
       }
-      if (
-        !user ||
-        user.status === UserStatus.SUSPENDED ||
-        user.status === UserStatus.INACTIVE
-      ) {
+      if (!this.isActiveUser(user)) {
         return this.revoke(client, 'user is suspended, inactive or removed');
+      }
+      if ((payload.ver ?? 0) < (user.tokenVersion ?? 0)) {
+        return this.revoke(client, 'access token was revoked');
       }
       return true;
     } finally {
       this.revalidating.delete(client.id);
     }
+  }
+
+  /** Same active-account rule as JwtAuthGuard, plus INACTIVE status. */
+  private isActiveUser(user: User | undefined): user is User {
+    return (
+      !!user &&
+      user.isActive !== false &&
+      user.status !== UserStatus.SUSPENDED &&
+      user.status !== UserStatus.INACTIVE
+    );
   }
 
   private revoke(client: Socket, reason: string): false {

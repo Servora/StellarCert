@@ -67,6 +67,19 @@ pub enum DataKey {
     /// at the top of every state-mutating entry point is cheap and the flag
     /// lives exactly as long as the contract instance itself.
     Paused,
+    /// Append-only index of certificate IDs whose revocation was mirrored into
+    /// a CRL contract (#1549), so the revocations can be replayed into a new
+    /// CRL after `set_crl_contract` repoints it.
+    MirroredRevocation(u32),
+    /// Number of entries in the `MirroredRevocation` index.
+    MirroredRevocationCount,
+    /// Next `MirroredRevocation` index to replay into the current CRL. Present
+    /// only while a backfill is pending after a CRL change.
+    CrlBackfillCursor,
+    /// Token used to pay certificate-related fees (#1581).
+    FeeToken,
+    /// Recipient of certificate-related fees (#1581).
+    FeeRecipient,
 }
 
 #[contracttype]
@@ -225,17 +238,6 @@ pub struct CertificateTransfer {
     pub memo: Option<String>,
 }
 
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TransferHistoryEntry {
-    pub transfer_id: String,
-    pub from_address: Address,
-    pub to_address: Address,
-    pub completed_at: u64,
-    pub transfer_fee: u64,
-    pub memo: Option<String>,
-}
-
 // Multisig Types
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -384,4 +386,42 @@ pub struct ContractPausedEvent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContractUnpausedEvent {
     pub admin: Address,
+}
+
+/// The CRL contract that revocations are mirrored into was set or changed
+/// (#1549). Topics: `("crl_set",)`. Data: `{old_crl, new_crl, admin,
+/// backfill_total}`; `backfill_total` is the number of previously mirrored
+/// revocations that must be replayed into `new_crl` with
+/// `backfill_crl_revocations` (0 when nothing needs migrating).
+#[contractevent(topics = ["crl_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CrlContractUpdatedEvent {
+    pub old_crl: Option<Address>,
+    pub new_crl: Address,
+    pub admin: Address,
+    pub backfill_total: u32,
+}
+
+/// A batch of revocations was replayed into the current CRL (#1549).
+/// Topics: `("crl_fill",)`. Data: `{crl, mirrored, cursor, total, complete}`.
+#[contractevent(topics = ["crl_fill"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CrlBackfillEvent {
+    pub crl: Address,
+    pub mirrored: u32,
+    pub cursor: u32,
+    pub total: u32,
+    pub complete: bool,
+}
+
+/// Progress of the revocation backfill into the current CRL (#1549).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CrlBackfillStatus {
+    /// True while previously mirrored revocations still have to be replayed.
+    pub pending: bool,
+    /// Next index of the mirrored-revocation log to replay.
+    pub cursor: u32,
+    /// Total entries in the mirrored-revocation log.
+    pub total: u32,
 }

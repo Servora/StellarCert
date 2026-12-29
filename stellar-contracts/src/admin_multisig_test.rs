@@ -78,7 +78,7 @@ fn test_get_pending_proposals_for_signer_is_paginated_and_filters_terminal_propo
     env.mock_all_auths();
     client.init_admin_multisig(&2, &signers, &10);
 
-    let action = AdminAction::Other(String::from_str(&env, "pending"));
+    let action = AdminAction::RemoveIssuer(Address::generate(&env));
     for id in ["proposal-1", "proposal-2", "proposal-3"] {
         client.propose_action(&String::from_str(&env, id), &signer1, &action);
     }
@@ -106,7 +106,7 @@ fn test_get_pending_proposals_for_signer_is_paginated_and_filters_terminal_propo
 
 #[test]
 #[should_panic(expected = "Unsupported action type")]
-fn test_other_action_panics_on_execution() {
+fn test_other_action_is_rejected_at_proposal() {
     let env = Env::default();
     let contract_id = env.register(AdminMultisigContract, ());
     let client = AdminMultisigContractClient::new(&env, &contract_id);
@@ -127,11 +127,29 @@ fn test_other_action_panics_on_execution() {
     let proposal_id = String::from_str(&env, "prop-other");
     let action = AdminAction::Other(String::from_str(&env, "custom_action"));
 
+    // Unsupported actions must fail when proposed, before signers waste
+    // approvals on a proposal that can never execute.
     client.propose_action(&proposal_id, &admin1, &action);
-    client.approve_action(&proposal_id, &admin2);
-    // Reaching threshold triggers execute_action, which must not silently
-    // succeed for an unsupported action type.
-    client.approve_action(&proposal_id, &admin3);
+}
+
+#[test]
+#[should_panic(expected = "Invalid admin multisig configuration")]
+fn test_invalid_update_config_is_rejected_at_proposal() {
+    let env = Env::default();
+    let contract_id = env.register(AdminMultisigContract, ());
+    let client = AdminMultisigContractClient::new(&env, &contract_id);
+
+    let admin1 = Address::generate(&env);
+    let admin2 = Address::generate(&env);
+    let signers = Vec::from_array(&env, [admin1.clone(), admin2]);
+    env.mock_all_auths();
+    client.init_admin_multisig(&2, &signers, &10);
+
+    let proposal_id = String::from_str(&env, "prop-invalid-config");
+    // Threshold greater than the signer count: invalid configs must not become
+    // proposals that only fail when the deciding approval tries to execute.
+    let action = AdminAction::UpdateConfig(5, signers, 10);
+    client.propose_action(&proposal_id, &admin1, &action);
 }
 
 #[test]
@@ -268,7 +286,7 @@ fn test_proposer_cannot_approve() {
     client.init_admin_multisig(&2, &signers, &10);
 
     let proposal_id = String::from_str(&env, "prop-fail");
-    let action = AdminAction::Other(String::from_str(&env, "fail_action"));
+    let action = AdminAction::RemoveIssuer(Address::generate(&env));
 
     client.propose_action(&proposal_id, &admin1, &action);
     client.approve_action(&proposal_id, &admin1);
@@ -287,7 +305,7 @@ fn test_cancel_proposal() {
     client.init_admin_multisig(&1, &signers, &10);
 
     let proposal_id = String::from_str(&env, "prop-cancel");
-    let action = AdminAction::Other(String::from_str(&env, "to_be_canceled"));
+    let action = AdminAction::RemoveIssuer(Address::generate(&env));
 
     client.propose_action(&proposal_id, &admin1, &action);
     let proposal = client.get_proposal(&proposal_id, &admin1);
@@ -313,7 +331,7 @@ fn test_proposal_payload_is_untouched_by_cancellation() {
     client.init_admin_multisig(&1, &signers, &10);
 
     let proposal_id = String::from_str(&env, "prop-cancel-payload");
-    let action = AdminAction::Other(String::from_str(&env, "keep_payload"));
+    let action = AdminAction::RemoveIssuer(Address::generate(&env));
 
     let proposed = client.propose_action(&proposal_id, &admin1, &action);
     client.cancel_proposal(&proposal_id, &admin1);
@@ -343,7 +361,7 @@ fn test_cancelled_proposal_cannot_be_approved() {
     client.init_admin_multisig(&2, &signers, &10);
 
     let proposal_id = String::from_str(&env, "prop-cancel-then-approve");
-    let action = AdminAction::Other(String::from_str(&env, "cancel_then_approve"));
+    let action = AdminAction::RemoveIssuer(Address::generate(&env));
 
     client.propose_action(&proposal_id, &admin1, &action);
     client.cancel_proposal(&proposal_id, &admin1);
@@ -366,7 +384,7 @@ fn test_cancelled_proposal_cannot_be_cancelled_twice() {
     client.init_admin_multisig(&1, &signers, &10);
 
     let proposal_id = String::from_str(&env, "prop-double-cancel");
-    let action = AdminAction::Other(String::from_str(&env, "double_cancel"));
+    let action = AdminAction::RemoveIssuer(Address::generate(&env));
 
     client.propose_action(&proposal_id, &admin1, &action);
     client.cancel_proposal(&proposal_id, &admin1);
@@ -387,7 +405,7 @@ fn test_only_proposer_can_cancel() {
     client.init_admin_multisig(&2, &signers, &10);
 
     let proposal_id = String::from_str(&env, "prop-cancel-by-other");
-    let action = AdminAction::Other(String::from_str(&env, "cancel_by_other"));
+    let action = AdminAction::RemoveIssuer(Address::generate(&env));
 
     client.propose_action(&proposal_id, &admin1, &action);
     client.cancel_proposal(&proposal_id, &admin2);
@@ -438,7 +456,7 @@ fn test_non_signer_cannot_read_proposal() {
     client.init_admin_multisig(&2, &signers, &10);
 
     let proposal_id = String::from_str(&env, "prop-private");
-    let action = AdminAction::Other(String::from_str(&env, "sensitive_action"));
+    let action = AdminAction::RemoveIssuer(Address::generate(&env));
     client.propose_action(&proposal_id, &admin1, &action);
 
     // A non-signer must not be able to read the proposal details.

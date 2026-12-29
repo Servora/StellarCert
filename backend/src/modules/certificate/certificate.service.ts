@@ -35,7 +35,10 @@ import { UserRole } from '../users/entities/user.entity';
 import { SorobanService } from '../stellar/services/soroban.service';
 import { MAX_EXPORT_LIMIT, MAX_PAGE_LIMIT } from './dto/export-filters.dto';
 import { ConfigService } from '@nestjs/config';
-import { CryptoUtils } from '../../common/utils/crypto.utils';
+import {
+  generateUniqueCertificateId,
+  generateUniqueVerificationCode,
+} from './utils/certificate-identifiers';
 import { toCsv } from '../../common/utils/csv.utils';
 import { buildVerificationUrl } from '../../config/public-url.config';
 
@@ -96,8 +99,24 @@ export class CertificateService {
     overrideReason?: string,
     ipAddress = 'unknown',
     userAgent = 'unknown',
+    idempotencyKey?: string,
   ): Promise<Certificate> {
     this.assertExpiryIsValid(dto.expiresAt);
+
+    // A retried bulk row reuses its idempotency key. Returning the certificate
+    // created by the earlier attempt makes the write safe to replay even when
+    // the worker crashed after commit but before it saved its checkpoint.
+    if (idempotencyKey) {
+      const existing = await this.certificateRepository.findOne({
+        where: { idempotencyKey },
+      });
+      if (existing) {
+        this.logger.log(
+          `Certificate ${existing.id}: reusing certificate for idempotency key`,
+        );
+        return existing;
+      }
+    }
 
     // Look up recipientId from email if not provided
     let recipientId = dto.recipientId;
@@ -111,6 +130,7 @@ export class CertificateService {
     }
 
     // Check for duplicates if config is provided
+    let duplicateOfId: string | undefined;
     if (duplicateConfig?.enabled) {
       const duplicateCheck =
         await this.duplicateDetectionService.checkForDuplicates(
@@ -119,6 +139,15 @@ export class CertificateService {
         );
 
       if (duplicateCheck.isDuplicate) {
+        const bestMatch = (duplicateCheck.matches ?? []).reduce(
+          (best, match) =>
+            !best || match.similarityScore > best.similarityScore
+              ? match
+              : best,
+          undefined as (typeof duplicateCheck.matches)[number] | undefined,
+        );
+        duplicateOfId = bestMatch?.certificateId;
+
         if (duplicateCheck.action === 'block') {
           throw new ConflictException({
             message: 'Certificate issuance blocked due to potential duplicate',
@@ -156,9 +185,12 @@ export class CertificateService {
     await queryRunner.startTransaction();
 
     try {
-      const certificateId = await this.generateCertificateId();
+      const certificateId = await generateUniqueCertificateId(
+        this.certificateRepository,
+      );
       const verificationCode =
-        dto.verificationCode || (await this.generateVerificationCode());
+        dto.verificationCode ||
+        (await generateUniqueVerificationCode(this.certificateRepository));
       const certificate = queryRunner.manager.create(Certificate, {
         ...dto,
         recipientId,
@@ -166,6 +198,7 @@ export class CertificateService {
         expiresAt: dto.expiresAt || this.calculateDefaultExpiry(),
         verificationCode,
         isDuplicate: false,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
       });
       // TypeORM quirk: dual @Column()/@ManyToOne() on same column name — set issuerId directly
       if (dto.issuerId) {
@@ -177,6 +210,7 @@ export class CertificateService {
       // If this was an override, mark it appropriately
       if (overrideReason) {
         savedCertificate.isDuplicate = true;
+        savedCertificate.duplicateOfId = duplicateOfId;
         savedCertificate.overrideReason = overrideReason;
         await queryRunner.manager.save(savedCertificate);
       }
@@ -304,6 +338,16 @@ export class CertificateService {
       // original error and leave callers with a misleading failure.
       if (queryRunner.isTransactionActive) {
         await queryRunner.rollbackTransaction();
+      }
+      // Two concurrent attempts with the same key raced past the pre-check;
+      // the unique constraint lets the loser reuse the winner's certificate.
+      if (idempotencyKey && error?.code === '23505') {
+        const existing = await this.certificateRepository.findOne({
+          where: { idempotencyKey },
+        });
+        if (existing) {
+          return existing;
+        }
       }
       this.logger.error(
         `Failed to create certificate: ${error.message}`,
@@ -514,9 +558,17 @@ export class CertificateService {
     return certificate;
   }
 
-  async verifyCertificate(verificationCode: string): Promise<Certificate> {
+  async verifyCertificate(
+    verificationCode: string,
+    verifiedBy = 'public',
+    ipAddress = 'unknown',
+    userAgent = 'unknown',
+  ): Promise<Certificate> {
     try {
       const certificate = await this.findByVerificationCode(verificationCode);
+
+      certificate.addVerificationRecord(verifiedBy, ipAddress, userAgent);
+      await this.certificateRepository.save(certificate);
 
       // Record successful verification
       await this.verificationRepository.save({
@@ -1143,7 +1195,7 @@ export class CertificateService {
     ipAddress: string,
     userAgent: string,
   ): Promise<any> {
-    return this.verifyCertificate(code);
+    return this.verifyCertificate(code, verifiedBy, ipAddress, userAgent);
   }
 
   async verifyByStellarHash(
@@ -1286,16 +1338,46 @@ export class CertificateService {
     userId: string,
     ipAddress: string,
     userAgent: string,
+    idempotencyKey?: string,
   ): Promise<Certificate> {
-    // Override issuerId with the authenticated user's ID (users table)
-    const dtoWithUserId = { ...dto, issuerId: userId } as CreateCertificateDto;
-    return this.create(
-      dtoWithUserId,
-      (dto as any).duplicateConfig,
-      (dto as any).overrideReason,
-      ipAddress,
-      userAgent,
-    );
+    const issuer = await this.userRepository.findOne({
+      where: { id: userId },
+    });
+    if (!issuer) {
+      throw new NotFoundException('Authenticated issuer account not found');
+    }
+
+    const issuerName =
+      `${issuer.firstName ?? ''} ${issuer.lastName ?? ''}`.trim();
+    if (!issuerName) {
+      throw new BadRequestException(
+        'Issuer name is missing from the authenticated account profile',
+      );
+    }
+
+    const dtoWithUserIdentity = {
+      ...dto,
+      issuerId: userId,
+      issuerName,
+    } as CreateCertificateDto;
+    const duplicateConfig = (dto as any).duplicateConfig;
+    const overrideReason = (dto as any).overrideReason;
+    return idempotencyKey
+      ? this.create(
+          dtoWithUserIdentity,
+          duplicateConfig,
+          overrideReason,
+          ipAddress,
+          userAgent,
+          idempotencyKey,
+        )
+      : this.create(
+          dtoWithUserIdentity,
+          duplicateConfig,
+          overrideReason,
+          ipAddress,
+          userAgent,
+        );
   }
 
   /**
@@ -1382,37 +1464,5 @@ export class CertificateService {
     const expiry = new Date();
     expiry.setFullYear(expiry.getFullYear() + 1); // Default 1 year expiry
     return expiry;
-  }
-
-  private async generateVerificationCode(): Promise<string> {
-    const maxRetries = 10;
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
-      const code = CryptoUtils.generateAlphanumericCode(8);
-      const exists = await this.certificateRepository.findOne({
-        where: { verificationCode: code },
-        select: ['id'],
-      });
-      if (!exists) return code;
-    }
-    throw new ConflictException(
-      'Failed to generate a unique verification code after multiple attempts',
-    );
-  }
-
-  private async generateCertificateId(): Promise<string> {
-    const year = new Date().getFullYear();
-    const maxRetries = 10;
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
-      const suffix = CryptoUtils.generateAlphanumericCode(8);
-      const certificateId = `CERT-${year}-${suffix}`;
-      const exists = await this.certificateRepository.findOne({
-        where: { certificateId },
-        select: ['id'],
-      });
-      if (!exists) return certificateId;
-    }
-    throw new ConflictException(
-      'Failed to generate a unique certificate ID after multiple attempts',
-    );
   }
 }

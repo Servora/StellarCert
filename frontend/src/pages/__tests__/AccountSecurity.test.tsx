@@ -6,6 +6,7 @@ import { useAuth } from "../../context/AuthContext";
 import {
   listSessions,
   revokeAllSessions,
+  userApi,
 } from "../../api/endpoints";
 
 vi.mock("../../context/AuthContext", () => ({
@@ -16,6 +17,7 @@ vi.mock("../../api/endpoints", () => ({
   listSessions: vi.fn(),
   revokeSession: vi.fn(),
   revokeAllSessions: vi.fn(),
+  userApi: { getProfile: vi.fn() },
 }));
 
 const clearAuth = vi.fn();
@@ -43,6 +45,9 @@ describe("AccountSecurity sign out everywhere (#1325)", () => {
       logout: vi.fn(),
     } as never);
     vi.mocked(listSessions).mockResolvedValue([]);
+    vi.mocked(userApi.getProfile).mockResolvedValue({
+      twoFactorEnabled: false,
+    } as never);
     vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
@@ -94,5 +99,49 @@ describe("AccountSecurity sign out everywhere (#1325)", () => {
 
     expect(revokeAllSessions).not.toHaveBeenCalled();
     expect(clearAuth).not.toHaveBeenCalled();
+  });
+});
+
+describe("AccountSecurity two-factor status (#1505)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useAuth).mockReturnValue({ clearAuth } as never);
+    vi.mocked(listSessions).mockResolvedValue([]);
+  });
+
+  it.each([
+    [true, "Enabled"],
+    [false, "Disabled"],
+  ])("shows the profile's status (%s)", async (twoFactorEnabled, label) => {
+    vi.mocked(userApi.getProfile).mockResolvedValue({
+      twoFactorEnabled,
+    } as never);
+    renderPage();
+
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+
+  it("does not report a status before the profile has loaded", async () => {
+    vi.mocked(userApi.getProfile).mockReturnValue(new Promise(() => {}));
+    renderPage();
+
+    expect(await screen.findByText("No active sessions.")).toBeInTheDocument();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByText("Disabled")).not.toBeInTheDocument();
+  });
+
+  it("shows the status as unavailable when the profile request fails", async () => {
+    vi.mocked(userApi.getProfile).mockRejectedValue(new Error("Server down"));
+    renderPage();
+
+    expect(await screen.findByText("Unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Disabled")).not.toBeInTheDocument();
+  });
+
+  it("shows the status as unavailable when the profile omits the flag", async () => {
+    vi.mocked(userApi.getProfile).mockResolvedValue({} as never);
+    renderPage();
+
+    expect(await screen.findByText("Unavailable")).toBeInTheDocument();
   });
 });

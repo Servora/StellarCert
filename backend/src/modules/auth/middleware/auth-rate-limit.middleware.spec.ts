@@ -17,6 +17,8 @@ describe('AuthRateLimitMiddleware', () => {
     const mw = new AuthRateLimitMiddleware(cache);
 
     const req: any = {
+      baseUrl: '/auth/login',
+      path: '/',
       ip: '1.2.3.4',
       headers: {},
       socket: { remoteAddress: '1.2.3.4' },
@@ -27,9 +29,9 @@ describe('AuthRateLimitMiddleware', () => {
 
     await mw.use(req, res, next);
 
-    expect(cache.get).toHaveBeenCalledWith('rate:auth:1.2.3.4');
+    expect(cache.get).toHaveBeenCalledWith('rate:auth:/auth/login:1.2.3.4');
     expect(cache.set).toHaveBeenCalledWith(
-      'rate:auth:1.2.3.4',
+      'rate:auth:/auth/login:1.2.3.4',
       expect.objectContaining({ count: 1 }),
       expect.any(Number),
     );
@@ -48,6 +50,8 @@ describe('AuthRateLimitMiddleware', () => {
     jest.spyOn(Date, 'now').mockReturnValue(fixedNow);
 
     const req: any = {
+      baseUrl: '/auth/login',
+      path: '/',
       ip: '1.2.3.4',
       headers: {},
       socket: { remoteAddress: '1.2.3.4' },
@@ -59,7 +63,7 @@ describe('AuthRateLimitMiddleware', () => {
     // First request at t = 1000000
     await mw.use(req, res, next);
     expect(cache.set).toHaveBeenLastCalledWith(
-      'rate:auth:1.2.3.4',
+      'rate:auth:/auth/login:1.2.3.4',
       { count: 1, expiresAt: fixedNow + 60000 },
       60000,
     );
@@ -70,7 +74,7 @@ describe('AuthRateLimitMiddleware', () => {
 
     // Count should be 2, expiresAt remains the same, remaining TTL should be 40000ms (NOT reset to 60000)
     expect(cache.set).toHaveBeenLastCalledWith(
-      'rate:auth:1.2.3.4',
+      'rate:auth:/auth/login:1.2.3.4',
       { count: 2, expiresAt: fixedNow + 60000 },
       40000,
     );
@@ -114,6 +118,8 @@ describe('AuthRateLimitMiddleware', () => {
     const mw = new AuthRateLimitMiddleware(cache, configServiceMock);
 
     const req: any = {
+      baseUrl: '/auth/login',
+      path: '/',
       ip: '10.0.0.1',
       headers: { 'x-forwarded-for': '198.51.100.99' },
       socket: { remoteAddress: '10.0.0.1' },
@@ -125,7 +131,7 @@ describe('AuthRateLimitMiddleware', () => {
     await mw.use(req, res, next);
 
     // Must key on the socket/real IP 10.0.0.1, NOT the spoofed 198.51.100.99
-    expect(cache.get).toHaveBeenCalledWith('rate:auth:10.0.0.1');
+    expect(cache.get).toHaveBeenCalledWith('rate:auth:/auth/login:10.0.0.1');
   });
 
   it('uses forwarded IP when trust proxy is enabled', async () => {
@@ -136,6 +142,8 @@ describe('AuthRateLimitMiddleware', () => {
     const mw = new AuthRateLimitMiddleware(cache, configServiceMock);
 
     const req: any = {
+      baseUrl: '/auth/login',
+      path: '/',
       headers: { 'x-forwarded-for': '203.0.113.195, 10.0.0.1' },
       socket: { remoteAddress: '10.0.0.1' },
       app: { get: () => true },
@@ -146,7 +154,9 @@ describe('AuthRateLimitMiddleware', () => {
     await mw.use(req, res, next);
 
     // Sanitized first IP
-    expect(cache.get).toHaveBeenCalledWith('rate:auth:203.0.113.195');
+    expect(cache.get).toHaveBeenCalledWith(
+      'rate:auth:/auth/login:203.0.113.195',
+    );
   });
 
   it('fails closed (503) on cache outage / error to prevent brute-force bypass', async () => {
@@ -177,5 +187,79 @@ describe('AuthRateLimitMiddleware', () => {
         'Authentication service temporarily unavailable. Please try again later.',
     });
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it('isolates rate-limit buckets per route for the same IP', async () => {
+    const cache = makeCache(0);
+    const mw = new AuthRateLimitMiddleware(cache);
+
+    const makeReq = (baseUrl: string): any => ({
+      baseUrl,
+      path: '/',
+      ip: '1.2.3.4',
+      headers: {},
+      socket: { remoteAddress: '1.2.3.4' },
+      app: { get: () => true },
+    });
+
+    const json = jest.fn();
+    const setHeader = jest.fn();
+    const status = jest.fn(() => ({ json }));
+    const res: any = { status, setHeader };
+
+    // Exhaust the 5-request limit on /auth/login
+    for (let i = 0; i < 5; i++) {
+      const next = jest.fn();
+      await mw.use(makeReq('/auth/login'), res, next);
+      expect(next).toHaveBeenCalled();
+    }
+
+    // 6th request to /auth/login is blocked with 429
+    const blockedNext = jest.fn();
+    await mw.use(makeReq('/auth/login'), res, blockedNext);
+    expect(status).toHaveBeenCalledWith(429);
+    expect(blockedNext).not.toHaveBeenCalled();
+
+    // /auth/register and /auth/2fa/verify from the same IP are still allowed
+    const registerNext = jest.fn();
+    await mw.use(makeReq('/auth/register'), res, registerNext);
+    expect(registerNext).toHaveBeenCalled();
+
+    const twoFactorNext = jest.fn();
+    await mw.use(makeReq('/auth/2fa/verify'), res, twoFactorNext);
+    expect(twoFactorNext).toHaveBeenCalled();
+  });
+
+  it('normalizes trailing slashes, case, and query strings into the same route bucket', async () => {
+    const cache = makeCache(0);
+    const mw = new AuthRateLimitMiddleware(cache);
+    const res: any = {};
+
+    const variants: any[] = [
+      { baseUrl: '/auth/login', path: '/' },
+      { baseUrl: '', path: '/auth/login/' },
+      { baseUrl: '', path: '/AUTH/LOGIN' },
+      { originalUrl: '/auth/login?redirect=/home' },
+    ];
+
+    for (const variant of variants) {
+      const next = jest.fn();
+      await mw.use(
+        {
+          ...variant,
+          ip: '5.6.7.8',
+          headers: {},
+          socket: { remoteAddress: '5.6.7.8' },
+          app: { get: () => true },
+        },
+        res,
+        next,
+      );
+      expect(next).toHaveBeenCalled();
+    }
+
+    expect(cache.store.get('rate:auth:/auth/login:5.6.7.8')).toEqual(
+      expect.objectContaining({ count: 4 }),
+    );
   });
 });

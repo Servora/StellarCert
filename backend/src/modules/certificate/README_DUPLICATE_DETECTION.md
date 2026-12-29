@@ -89,6 +89,25 @@ Each rule includes:
 - **Time Window**: Limit checks to specific time periods
 - **Priority**: Rule evaluation order
 
+### Performance and Scaling
+
+Every issuance runs each enabled rule, so the candidate query is bounded:
+
+- **Issuer narrowing**: when a rule checks `issuerId` and its threshold is higher
+  than `(checkedFields - 1) / checkedFields` (the best average reachable with a
+  zero `issuerId` score), the query filters on `certificate.issuerId` - an
+  indexed column. The narrowing can never hide a match.
+- **Hard cap**: each rule loads at most `DUPLICATE_DETECTION_MAX_CANDIDATES`
+  (default `500`) of the most recent matching certificates, ordered by
+  `issuedAt DESC`, instead of the whole table.
+- **Projection**: only the columns needed for comparison are selected.
+- **Cheap pre-filter**: before running Levenshtein distance, each candidate is
+  scored with an optimistic upper bound
+  (`1 - lengthDifference / maxLength`). Candidates that cannot reach the rule
+  threshold are discarded without the O(n*m) computation.
+- **Bounded distance memory**: Levenshtein uses two rolling rows,
+  O(min(len1, len2)) memory instead of a full matrix.
+
 ### Example Rule Configuration
 
 ```typescript

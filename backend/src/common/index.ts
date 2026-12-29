@@ -26,8 +26,5 @@ export { LoggingService } from './logging/logging.service';
 export { MetricsService } from './monitoring/metrics.service';
 export { SentryService } from './monitoring/sentry.service';
 
-// Pipes
-export { ValidationPipe } from './pipes/validation.pipe';
-
 // DTOs
 export * from './dto';

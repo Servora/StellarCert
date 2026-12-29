@@ -20,6 +20,8 @@ export interface User {
   lastName: string;
   role: UserRole;
   isEmailVerified?: boolean;
+  /** Only returned by GET /users/profile, not by login or token refresh. */
+  twoFactorEnabled?: boolean;
   stellarPublicKey?: string;
   organization?: string;
   username?: string;
@@ -47,6 +49,8 @@ export interface AuthResponse {
 export interface Certificate {
   id: string;
   serialNumber: string;
+  /** Code consumed by GET /certificates/verify/:code; used for share links. */
+  verificationCode?: string;
   recipientName: string;
   recipientEmail: string;
   title: string;

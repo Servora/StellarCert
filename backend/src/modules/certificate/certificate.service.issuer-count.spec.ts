@@ -24,8 +24,12 @@ function build() {
     isTransactionActive: true,
     manager,
   };
+  const certificateRepository = {
+    update: jest.fn(),
+    findOne: jest.fn().mockResolvedValue(null),
+  };
   const service = new CertificateService(
-    { update: jest.fn() } as never,
+    certificateRepository as never,
     {} as never,
     { findOne: jest.fn() } as never,
     {} as never,
@@ -38,13 +42,7 @@ function build() {
         key === 'STELLAR_ANCHORING_ENABLED' ? 'false' : undefined,
     } as unknown as ConfigService,
   );
-  jest
-    .spyOn(service as never, 'generateCertificateId')
-    .mockResolvedValue('CERT-1' as never);
-  jest
-    .spyOn(service as never, 'generateVerificationCode')
-    .mockResolvedValue('CODE1234' as never);
-  return { service, manager, queryRunner };
+  return { service, manager, queryRunner, certificateRepository };
 }
 
 describe('CertificateService.create issuer counter', () => {

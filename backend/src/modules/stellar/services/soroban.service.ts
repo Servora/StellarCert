@@ -40,6 +40,8 @@ export interface RawContractEvent {
   value: xdr.ScVal;
 }
 
+const FALLBACK_TRANSACTION_FEE_STROOPS = '100';
+
 export interface MultisigRequest {
   id: string;
   issuer: string;
@@ -58,6 +60,7 @@ export class SorobanService implements OnModuleInit {
   private server: any;
   private networkPassphrase: string;
   private adminKeypair: Keypair;
+  private issuerKeypair?: Keypair;
   private certificateContractId: string;
   private multisigContractId: string;
   private crlContractId: string;
@@ -75,6 +78,9 @@ export class SorobanService implements OnModuleInit {
     const rpcUrl = this.configService.get<string>('SOROBAN_RPC_URL');
     const network = this.configService.get<string>('STELLAR_NETWORK');
     const adminSecret = this.configService.get<string>('SOROBAN_ADMIN_SECRET');
+    const issuerSecret = this.configService.get<string>(
+      'STELLAR_ISSUER_SECRET_KEY',
+    );
     this.certificateContractId =
       this.configService.get<string>('CERTIFICATE_CONTRACT_ID') || '';
     this.multisigContractId =
@@ -101,6 +107,14 @@ export class SorobanService implements OnModuleInit {
       this.logger.error('Invalid Soroban Admin Secret Key provided.');
     }
 
+    if (issuerSecret) {
+      try {
+        this.issuerKeypair = Keypair.fromSecret(issuerSecret);
+      } catch (e) {
+        this.logger.error('Invalid Stellar Issuer Secret Key provided.');
+      }
+    }
+
     this.logger.log(`SorobanService initialized on ${network}`);
   }
 
@@ -108,6 +122,7 @@ export class SorobanService implements OnModuleInit {
    * Deploy a new contract instance
    */
   async deployContract(wasmHash: string): Promise<ContractDeploymentResult> {
+    let fee = FALLBACK_TRANSACTION_FEE_STROOPS;
     try {
       if (!this.adminKeypair) {
         throw new Error('Admin keypair not configured.');
@@ -119,8 +134,9 @@ export class SorobanService implements OnModuleInit {
 
       const contract = new Contract(wasmHash);
 
+      fee = await this.estimateTransactionFee();
       const transaction = new TransactionBuilder(sourceAccount, {
-        fee: '100',
+        fee,
         networkPassphrase: this.networkPassphrase,
       })
         .addOperation(
@@ -156,7 +172,9 @@ export class SorobanService implements OnModuleInit {
       };
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Contract deployment failed: ${message}`);
+      this.logger.error(
+        `Contract deployment failed: ${message} (fee: ${fee} stroops)`,
+      );
       return {
         contractId: '',
         transactionHash: '',
@@ -169,6 +187,7 @@ export class SorobanService implements OnModuleInit {
    * Initialize the certificate contract
    */
   async initializeCertificateContract(adminAddress: string): Promise<boolean> {
+    let fee = FALLBACK_TRANSACTION_FEE_STROOPS;
     try {
       if (!this.certificateContractId) {
         throw new Error('Certificate contract ID not configured.');
@@ -181,8 +200,9 @@ export class SorobanService implements OnModuleInit {
         this.adminKeypair.publicKey(),
       );
 
+      fee = await this.estimateTransactionFee();
       const transaction = new TransactionBuilder(sourceAccount, {
-        fee: '100',
+        fee,
         networkPassphrase: this.networkPassphrase,
       })
         .addOperation(contract.call('initialize', nativeToScVal(admin)))
@@ -204,7 +224,7 @@ export class SorobanService implements OnModuleInit {
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error(
-        `Certificate contract initialization failed: ${message}`,
+        `Certificate contract initialization failed: ${message} (fee: ${fee} stroops)`,
       );
       return false;
     }
@@ -214,6 +234,7 @@ export class SorobanService implements OnModuleInit {
    * Add an authorized issuer to the certificate contract
    */
   async addIssuer(issuerAddress: string): Promise<boolean> {
+    let fee = FALLBACK_TRANSACTION_FEE_STROOPS;
     try {
       if (!this.certificateContractId) {
         throw new Error('Certificate contract ID not configured.');
@@ -226,8 +247,9 @@ export class SorobanService implements OnModuleInit {
         this.adminKeypair.publicKey(),
       );
 
+      fee = await this.estimateTransactionFee();
       const transaction = new TransactionBuilder(sourceAccount, {
-        fee: '100',
+        fee,
         networkPassphrase: this.networkPassphrase,
       })
         .addOperation(contract.call('add_issuer', nativeToScVal(issuer)))
@@ -248,7 +270,7 @@ export class SorobanService implements OnModuleInit {
       return txResponse.status === 'SUCCESS';
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Add issuer failed: ${message}`);
+      this.logger.error(`Add issuer failed: ${message} (fee: ${fee} stroops)`);
       return false;
     }
   }
@@ -267,6 +289,7 @@ export class SorobanService implements OnModuleInit {
     metadataUri: string,
     expiresAt?: number,
   ): Promise<string | null> {
+    let fee = FALLBACK_TRANSACTION_FEE_STROOPS;
     try {
       if (!this.certificateContractId) {
         throw new Error('Certificate contract ID not configured.');
@@ -276,7 +299,6 @@ export class SorobanService implements OnModuleInit {
       const issuer = Address.fromString(issuerAddress);
       const owner = Address.fromString(ownerAddress);
 
-      // Get issuer's keypair for signing (this would need to be passed or retrieved)
       const issuerKeypair = this.getIssuerKeypair(issuerAddress);
       const sourceAccount = await this.server.getAccount(
         issuerKeypair.publicKey(),
@@ -290,8 +312,9 @@ export class SorobanService implements OnModuleInit {
         expiresAt ? nativeToScVal(expiresAt) : nativeToScVal(null),
       ];
 
+      fee = await this.estimateTransactionFee();
       const transaction = new TransactionBuilder(sourceAccount, {
-        fee: '100',
+        fee,
         networkPassphrase: this.networkPassphrase,
       })
         .addOperation(contract.call('issue_certificate', ...args))
@@ -319,7 +342,9 @@ export class SorobanService implements OnModuleInit {
       return result.hash;
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Certificate issuance failed: ${message}`);
+      this.logger.error(
+        `Certificate issuance failed: ${message} (fee: ${fee} stroops)`,
+      );
       return null;
     }
   }
@@ -332,6 +357,7 @@ export class SorobanService implements OnModuleInit {
     issuerAddress: string,
     reason: string,
   ): Promise<boolean> {
+    let fee = FALLBACK_TRANSACTION_FEE_STROOPS;
     try {
       if (!this.certificateContractId) {
         throw new Error('Certificate contract ID not configured.');
@@ -346,8 +372,9 @@ export class SorobanService implements OnModuleInit {
 
       const args = [nativeToScVal(id), nativeToScVal(reason)];
 
+      fee = await this.estimateTransactionFee();
       const transaction = new TransactionBuilder(sourceAccount, {
-        fee: '100',
+        fee,
         networkPassphrase: this.networkPassphrase,
       })
         .addOperation(contract.call('revoke_certificate', ...args))
@@ -368,7 +395,9 @@ export class SorobanService implements OnModuleInit {
       return txResponse.status === 'SUCCESS';
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Certificate revocation failed: ${message}`);
+      this.logger.error(
+        `Certificate revocation failed: ${message} (fee: ${fee} stroops)`,
+      );
       return false;
     }
   }
@@ -377,6 +406,7 @@ export class SorobanService implements OnModuleInit {
    * Get certificate data from the contract
    */
   async getCertificate(id: string): Promise<CertificateContractData | null> {
+    let fee = FALLBACK_TRANSACTION_FEE_STROOPS;
     try {
       if (!this.certificateContractId) {
         throw new Error('Certificate contract ID not configured.');
@@ -388,8 +418,9 @@ export class SorobanService implements OnModuleInit {
         this.adminKeypair.publicKey(),
       );
 
+      fee = await this.estimateTransactionFee();
       const transaction = new TransactionBuilder(sourceAccount, {
-        fee: '100',
+        fee,
         networkPassphrase: this.networkPassphrase,
       })
         .addOperation(contract.call('get_certificate', nativeToScVal(id)))
@@ -424,7 +455,9 @@ export class SorobanService implements OnModuleInit {
       };
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Get certificate failed: ${message}`);
+      this.logger.error(
+        `Get certificate failed: ${message} (fee: ${fee} stroops)`,
+      );
       return null;
     }
   }
@@ -438,6 +471,7 @@ export class SorobanService implements OnModuleInit {
     signers: string[],
     maxSigners: number,
   ): Promise<boolean> {
+    let fee = FALLBACK_TRANSACTION_FEE_STROOPS;
     try {
       if (!this.multisigContractId) {
         throw new Error('Multisig contract ID not configured.');
@@ -460,8 +494,9 @@ export class SorobanService implements OnModuleInit {
         nativeToScVal(admin),
       ];
 
+      fee = await this.estimateTransactionFee();
       const transaction = new TransactionBuilder(sourceAccount, {
-        fee: '100',
+        fee,
         networkPassphrase: this.networkPassphrase,
       })
         .addOperation(contract.call('init_multisig_config', ...args))
@@ -482,18 +517,75 @@ export class SorobanService implements OnModuleInit {
       return txResponse.status === 'SUCCESS';
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Multisig config initialization failed: ${message}`);
+      this.logger.error(
+        `Multisig config initialization failed: ${message} (fee: ${fee} stroops)`,
+      );
       return false;
     }
   }
 
   /**
-   * Helper method to get issuer keypair (this would need proper key management)
+   * Estimate a competitive inclusion fee for a Soroban transaction from the
+   * RPC fee-stats endpoint. Prefers the Soroban inclusion-fee distribution
+   * (p95) so transactions still land during fee surges, then falls back
+   * through lower percentiles and finally the 100-stroop network minimum.
+   */
+  async estimateTransactionFee(): Promise<string> {
+    try {
+      const feeStats = await this.server.getFeeStats();
+      const sorobanFee = feeStats?.sorobanInclusionFee;
+      const standardFee = feeStats?.inclusionFee;
+      const candidate =
+        sorobanFee?.p95 ??
+        sorobanFee?.p90 ??
+        sorobanFee?.p99 ??
+        sorobanFee?.max ??
+        sorobanFee?.p50 ??
+        sorobanFee?.mode ??
+        sorobanFee?.min ??
+        standardFee?.p95 ??
+        standardFee?.p90 ??
+        standardFee?.p99 ??
+        standardFee?.max ??
+        standardFee?.p50 ??
+        standardFee?.mode ??
+        standardFee?.min;
+      const numericFee = Number(candidate);
+      if (Number.isFinite(numericFee) && numericFee > 0) {
+        return Math.max(
+          Math.ceil(numericFee),
+          Number(FALLBACK_TRANSACTION_FEE_STROOPS),
+        ).toString();
+      }
+      this.logger.warn(
+        `Soroban fee stats returned no usable inclusion fee; using fallback ${FALLBACK_TRANSACTION_FEE_STROOPS} stroops.`,
+      );
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Failed to estimate Soroban transaction fee; using fallback ${FALLBACK_TRANSACTION_FEE_STROOPS} stroops: ${message}`,
+      );
+    }
+    return FALLBACK_TRANSACTION_FEE_STROOPS;
+  }
+
+  /**
+   * Resolve the signing keypair for an issuer. Certificate transactions are
+   * signed only by the configured issuer key, and only when it controls the
+   * requested issuer address — never by falling back to the admin key.
    */
   private getIssuerKeypair(issuerAddress: string): Keypair {
-    // This is a placeholder - in production, you'd have proper key management
-    // For now, we'll assume the admin keypair is used for all operations
-    return this.adminKeypair;
+    if (!this.issuerKeypair) {
+      throw new Error(
+        'Issuer signing key is not configured (set STELLAR_ISSUER_SECRET_KEY).',
+      );
+    }
+    if (this.issuerKeypair.publicKey() !== issuerAddress) {
+      throw new Error(
+        `Configured issuer signing key does not match issuer address ${issuerAddress}.`,
+      );
+    }
+    return this.issuerKeypair;
   }
 
   /**

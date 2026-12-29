@@ -18,12 +18,7 @@ import { TimeoutInterceptor } from './interceptors/timeout.interceptor';
 import { LoggingInterceptor } from './interceptors/logging.interceptor';
 import { GlobalExceptionFilter } from './exceptions/global-exception.filter';
 import { RequestValidationPipe } from '../modules/security/pipes/request-validation.pipe';
-import {
-  ValidationUtils,
-  CryptoUtils,
-  TransformUtils,
-  StringUtils,
-} from './utils';
+import { TwoFactorGuard } from '../modules/auth/guards/two-factor.guard';
 import {
   RateLimitService,
   RATE_LIMIT_QUEUE_NAME,
@@ -87,7 +82,10 @@ import { DistributedLockService } from './services/distributed-lock.service';
       provide: APP_GUARD,
       useClass: RolesGuard,
     },
-
+    {
+      provide: APP_GUARD,
+      useClass: TwoFactorGuard,
+    },
     {
       provide: APP_INTERCEPTOR,
       useClass: ResponseInterceptor,
@@ -109,23 +107,6 @@ import { DistributedLockService } from './services/distributed-lock.service';
     {
       provide: APP_PIPE,
       useClass: RequestValidationPipe,
-    },
-
-    {
-      provide: 'VALIDATION_UTILS',
-      useValue: ValidationUtils,
-    },
-    {
-      provide: 'CRYPTO_UTILS',
-      useValue: CryptoUtils,
-    },
-    {
-      provide: 'TRANSFORM_UTILS',
-      useValue: TransformUtils,
-    },
-    {
-      provide: 'STRING_UTILS',
-      useValue: StringUtils,
     },
   ],
   exports: [

@@ -169,7 +169,7 @@ const VerifierDashboard = () => {
                     </p>
                     <p className="font-medium text-gray-900 dark:text-white">
                       {formatCertificateDate(
-                        verificationResult.certificate.issuedDate,
+                        verificationResult.certificate.issueDate,
                       )}
                     </p>
                   </div>

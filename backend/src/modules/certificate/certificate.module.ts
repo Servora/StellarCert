@@ -60,6 +60,9 @@ import { CertificateExpirationJob } from './jobs/certificate-expiration.job';
         removeOnComplete: true,
         removeOnFail: false,
       },
+      // A worker that dies mid-batch is moved back to the queue so the job
+      // can resume from its per-row checkpoint instead of staying stuck.
+      settings: { maxStalledCount: 3 },
     }),
     BullBoardModule.forFeature({
       name: BULK_CERTIFICATE_QUEUE_NAME,

@@ -6,32 +6,30 @@ import {
 } from '@nestjs/common';
 import { Observable, throwError } from 'rxjs';
 import { tap, catchError } from 'rxjs/operators';
-import { MetricsService } from '../monitoring/metrics.service';
 import { SentryService } from '../monitoring/sentry.service';
 import { LoggingService } from '../logging/logging.service';
 
 /**
- * Global interceptor for automatic metric collection and error handling
- * Tracks request duration, errors, and integration with monitoring services
+ * Global interceptor for request logging and error reporting.
+ * Logs each request's duration and sends 5xx errors to Sentry.
+ * HTTP metrics are recorded by MetricsMiddleware, not here.
  */
 @Injectable()
 export class MonitoringInterceptor implements NestInterceptor {
   constructor(
-    private metricsService: MetricsService,
     private sentryService: SentryService,
     private loggingService: LoggingService,
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const request = context.switchToHttp().getRequest();
-    const { method, path, url } = request;
+    const { method, path } = request;
     const startTime = Date.now();
     const routeContext = request.context;
 
     return next.handle().pipe(
       tap((response) => {
         const duration = (Date.now() - startTime) / 1000;
-        const route = this.metricsService.normalizeRoute(path);
         const statusCode = context.switchToHttp().getResponse().statusCode;
 
         // Log successful request
@@ -42,7 +40,6 @@ export class MonitoringInterceptor implements NestInterceptor {
       }),
       catchError((error) => {
         const duration = (Date.now() - startTime) / 1000;
-        const route = this.metricsService.normalizeRoute(path);
 
         // Log error
         this.loggingService.error(

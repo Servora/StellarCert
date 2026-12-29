@@ -1,9 +1,9 @@
-import { useState } from 'react';
-import { Download } from 'lucide-react';
-import { auditApi, tokenStorage } from '../api';
-import { useAuditSearchQuery } from '../api/queries';
-import type { AuditLogItem } from '../api';
-import { ApiError } from '../api/types';
+import { useState } from "react";
+import { Download } from "lucide-react";
+import { auditApi } from "../api";
+import { useAuditSearchQuery } from "../api/queries";
+import type { AuditLogItem } from "../api";
+import { getErrorMessage } from "../api/types";
 
 type AuditFilters = {
   userId: string;
@@ -16,46 +16,46 @@ type AuditFilters = {
 };
 
 const emptyFilters: AuditFilters = {
-  userId: '',
-  userEmail: '',
-  action: '',
-  resourceType: '',
-  resourceId: '',
-  startDate: '',
-  endDate: '',
+  userId: "",
+  userEmail: "",
+  action: "",
+  resourceType: "",
+  resourceId: "",
+  startDate: "",
+  endDate: "",
 };
 
 const actions = [
-  'USER_LOGIN',
-  'USER_LOGOUT',
-  'USER_REGISTER',
-  'USER_PROFILE_UPDATE',
-  'USER_PASSWORD_CHANGE',
-  'USER_EMAIL_VERIFY',
-  'CERTIFICATE_ISSUE',
-  'CERTIFICATE_VERIFY',
-  'CERTIFICATE_REVOKE',
-  'CERTIFICATE_UPDATE',
-  'CERTIFICATE_EXPIRE',
-  'CERTIFICATE_FREEZE',
-  'CERTIFICATE_UNFREEZE',
-  'CERTIFICATE_TRANSFER',
-  'ISSUER_AUTHORIZE',
-  'ISSUER_DEAUTHORIZE',
-  'ISSUER_PROFILE_UPDATE',
-  'USER_ROLE_CHANGE',
-  'USER_DEACTIVATE',
-  'SYSTEM_CONFIG_UPDATE',
-  'LOGIN_FAILED',
-  'UNAUTHORIZED_ACCESS',
-  'RATE_LIMIT_EXCEEDED',
-  'BACKGROUND_JOB_START',
-  'BACKGROUND_JOB_COMPLETE',
-  'BACKGROUND_JOB_FAILED',
-  'SYSTEM_ERROR',
+  "USER_LOGIN",
+  "USER_LOGOUT",
+  "USER_REGISTER",
+  "USER_PROFILE_UPDATE",
+  "USER_PASSWORD_CHANGE",
+  "USER_EMAIL_VERIFY",
+  "CERTIFICATE_ISSUE",
+  "CERTIFICATE_VERIFY",
+  "CERTIFICATE_REVOKE",
+  "CERTIFICATE_UPDATE",
+  "CERTIFICATE_EXPIRE",
+  "CERTIFICATE_FREEZE",
+  "CERTIFICATE_UNFREEZE",
+  "CERTIFICATE_TRANSFER",
+  "ISSUER_AUTHORIZE",
+  "ISSUER_DEAUTHORIZE",
+  "ISSUER_PROFILE_UPDATE",
+  "USER_ROLE_CHANGE",
+  "USER_DEACTIVATE",
+  "SYSTEM_CONFIG_UPDATE",
+  "LOGIN_FAILED",
+  "UNAUTHORIZED_ACCESS",
+  "RATE_LIMIT_EXCEEDED",
+  "BACKGROUND_JOB_START",
+  "BACKGROUND_JOB_COMPLETE",
+  "BACKGROUND_JOB_FAILED",
+  "SYSTEM_ERROR",
 ];
 
-const resourceTypes = ['USER', 'CERTIFICATE', 'ISSUER', 'SYSTEM', 'AUTH'];
+const resourceTypes = ["USER", "CERTIFICATE", "ISSUER", "SYSTEM", "AUTH"];
 const pageSize = 25;
 
 function formatTimestamp(timestamp: string) {
@@ -66,22 +66,9 @@ function formatTimestamp(timestamp: string) {
 }
 
 async function downloadAuditCsv(filters: AuditFilters) {
-  const url = auditApi.exportCsvUrl(filters);
-  const token = tokenStorage.getAccessToken();
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token ?? ''}` },
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({
-      message: response.statusText || 'Failed to export audit logs',
-      statusCode: response.status,
-    }));
-    throw new ApiError(error.message, error.statusCode, error.error);
-  }
-
-  const objectUrl = URL.createObjectURL(await response.blob());
-  const link = document.createElement('a');
+  const blob = await auditApi.exportCsv(filters);
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
   link.href = objectUrl;
   link.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
   link.click();
@@ -90,10 +77,11 @@ async function downloadAuditCsv(filters: AuditFilters) {
 
 export default function AdminAuditLogs() {
   const [filters, setFilters] = useState<AuditFilters>(emptyFilters);
-  const [appliedFilters, setAppliedFilters] = useState<AuditFilters>(emptyFilters);
-  const [cursorHistory, setCursorHistory] = useState<Array<string | undefined>>([
-    undefined,
-  ]);
+  const [appliedFilters, setAppliedFilters] =
+    useState<AuditFilters>(emptyFilters);
+  const [cursorHistory, setCursorHistory] = useState<Array<string | undefined>>(
+    [undefined],
+  );
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const cursor = cursorHistory[cursorHistory.length - 1];
@@ -129,8 +117,11 @@ export default function AdminAuditLogs() {
     try {
       await downloadAuditCsv(appliedFilters);
     } catch (error) {
+      const message = getErrorMessage(error);
       setExportError(
-        error instanceof Error ? error.message : 'Failed to export audit logs',
+        message === "An unexpected error occurred"
+          ? "Failed to export audit logs"
+          : message,
       );
     } finally {
       setExporting(false);
@@ -155,7 +146,7 @@ export default function AdminAuditLogs() {
           className="inline-flex items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
         >
           <Download className="h-4 w-4" />
-          {exporting ? 'Exporting…' : 'Export CSV'}
+          {exporting ? "Exporting…" : "Export CSV"}
         </button>
       </div>
 
@@ -169,7 +160,9 @@ export default function AdminAuditLogs() {
             <input
               type="search"
               value={filters.userEmail}
-              onChange={(event) => updateFilter('userEmail', event.target.value)}
+              onChange={(event) =>
+                updateFilter("userEmail", event.target.value)
+              }
               placeholder="Search email"
               className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
             />
@@ -179,7 +172,7 @@ export default function AdminAuditLogs() {
             <input
               type="search"
               value={filters.userId}
-              onChange={(event) => updateFilter('userId', event.target.value)}
+              onChange={(event) => updateFilter("userId", event.target.value)}
               placeholder="User UUID"
               className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
             />
@@ -188,13 +181,13 @@ export default function AdminAuditLogs() {
             Action
             <select
               value={filters.action}
-              onChange={(event) => updateFilter('action', event.target.value)}
+              onChange={(event) => updateFilter("action", event.target.value)}
               className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
             >
               <option value="">All actions</option>
               {actions.map((action) => (
                 <option key={action} value={action}>
-                  {action.replace(/_/g, ' ')}
+                  {action.replace(/_/g, " ")}
                 </option>
               ))}
             </select>
@@ -204,7 +197,7 @@ export default function AdminAuditLogs() {
             <select
               value={filters.resourceType}
               onChange={(event) =>
-                updateFilter('resourceType', event.target.value)
+                updateFilter("resourceType", event.target.value)
               }
               className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
             >
@@ -221,7 +214,9 @@ export default function AdminAuditLogs() {
             <input
               type="search"
               value={filters.resourceId}
-              onChange={(event) => updateFilter('resourceId', event.target.value)}
+              onChange={(event) =>
+                updateFilter("resourceId", event.target.value)
+              }
               placeholder="Search resource ID"
               className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
             />
@@ -231,7 +226,9 @@ export default function AdminAuditLogs() {
             <input
               type="date"
               value={filters.startDate}
-              onChange={(event) => updateFilter('startDate', event.target.value)}
+              onChange={(event) =>
+                updateFilter("startDate", event.target.value)
+              }
               className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
             />
           </label>
@@ -240,7 +237,7 @@ export default function AdminAuditLogs() {
             <input
               type="date"
               value={filters.endDate}
-              onChange={(event) => updateFilter('endDate', event.target.value)}
+              onChange={(event) => updateFilter("endDate", event.target.value)}
               className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
             />
           </label>
@@ -263,7 +260,10 @@ export default function AdminAuditLogs() {
             Reset
           </button>
           {hasInvalidDateRange && (
-            <span role="alert" className="text-sm text-red-600 dark:text-red-400">
+            <span
+              role="alert"
+              className="text-sm text-red-600 dark:text-red-400"
+            >
               Start date must be on or before the end date.
             </span>
           )}
@@ -273,9 +273,12 @@ export default function AdminAuditLogs() {
       {(query.isError || exportError) && (
         <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-400">
           {exportError ??
-            (query.error instanceof Error
-              ? query.error.message
-              : 'Failed to load audit logs')}
+            (() => {
+              const message = getErrorMessage(query.error);
+              return message === "An unexpected error occurred"
+                ? "Failed to load audit logs"
+                : message;
+            })()}
         </p>
       )}
 
@@ -293,11 +296,21 @@ export default function AdminAuditLogs() {
               <table className="min-w-full divide-y divide-gray-200 text-left text-sm dark:divide-slate-700">
                 <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500 dark:bg-slate-800 dark:text-slate-400">
                   <tr>
-                    <th scope="col" className="px-4 py-3">Date</th>
-                    <th scope="col" className="px-4 py-3">User</th>
-                    <th scope="col" className="px-4 py-3">Action</th>
-                    <th scope="col" className="px-4 py-3">Resource</th>
-                    <th scope="col" className="px-4 py-3">Details</th>
+                    <th scope="col" className="px-4 py-3">
+                      Date
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      User
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Action
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Resource
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Details
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
@@ -317,13 +330,13 @@ export default function AdminAuditLogs() {
                           {formatTimestamp(log.timestamp)}
                         </td>
                         <td className="px-4 py-3 text-gray-900 dark:text-white">
-                          {log.userEmail || log.userId || 'System'}
+                          {log.userEmail || log.userId || "System"}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 font-medium text-gray-900 dark:text-white">
-                          {log.action.replace(/_/g, ' ')}
+                          {log.action.replace(/_/g, " ")}
                         </td>
                         <td className="px-4 py-3 text-gray-600 dark:text-slate-300">
-                          {log.resourceType || '—'}
+                          {log.resourceType || "—"}
                           {log.resourceId && (
                             <span className="block break-all text-xs text-gray-500 dark:text-slate-400">
                               {log.resourceId}
@@ -331,7 +344,7 @@ export default function AdminAuditLogs() {
                           )}
                         </td>
                         <td className="max-w-sm px-4 py-3 text-gray-600 dark:text-slate-300">
-                          {log.description || log.errorMessage || '—'}
+                          {log.description || log.errorMessage || "—"}
                         </td>
                       </tr>
                     ))

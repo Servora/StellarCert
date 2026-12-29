@@ -26,6 +26,16 @@ export class CertificateRevocationService {
       throw new ConflictException(`Certificate with ID ${id} not found`);
     }
 
+    if (certificate.status === CertificateStatus.REVOKED) {
+      throw new ConflictException('Certificate has already been revoked');
+    }
+
+    if (certificate.status !== CertificateStatus.ACTIVE) {
+      throw new ConflictException(
+        `Certificate must be active to revoke. Current status: ${certificate.status}`,
+      );
+    }
+
     certificate.status = CertificateStatus.REVOKED;
     if (reason) {
       certificate.metadata = {
@@ -101,7 +111,7 @@ export class CertificateRevocationService {
 
     // Trigger webhook event
     await this.webhooksService.triggerEvent(
-      WebhookEvent.CERTIFICATE_REVOKED, // Using existing revoked event, could add new freeze event
+      WebhookEvent.CERTIFICATE_FROZEN,
       savedCertificate.issuerId,
       {
         id: savedCertificate.id,
@@ -148,7 +158,7 @@ export class CertificateRevocationService {
 
     // Trigger webhook event
     await this.webhooksService.triggerEvent(
-      WebhookEvent.CERTIFICATE_ISSUED, // Using existing issued event, could add new unfreeze event
+      WebhookEvent.CERTIFICATE_UNFROZEN,
       savedCertificate.issuerId,
       {
         id: savedCertificate.id,

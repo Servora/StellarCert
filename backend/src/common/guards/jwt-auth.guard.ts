@@ -14,6 +14,7 @@ import { ErrorCode } from '../constants/error-codes';
 import { Request } from 'express';
 import { JwtManagementService } from '../../modules/auth/services/jwt.service';
 import { User, UserStatus } from '../../modules/users/entities/user.entity';
+import { LogContext } from '../logging/logging.service';
 
 /**
  * Canonical shape attached to `req.user` by JwtAuthGuard.
@@ -32,6 +33,7 @@ export interface AuthenticatedUser {
 
 interface RequestWithUser extends Request {
   user: AuthenticatedUser;
+  context?: LogContext;
 }
 
 interface AccessTokenPayload {
@@ -39,6 +41,7 @@ interface AccessTokenPayload {
   email: string;
   role: string;
   ver?: number;
+  type?: string;
 }
 
 interface CachedUserState {
@@ -115,6 +118,13 @@ export class JwtAuthGuard implements CanActivate {
       throw new AuthException(ErrorCode.TOKEN_INVALID, 'Invalid token');
     }
 
+    // Pre-auth tokens share JWT_ACCESS_SECRET with access tokens but must only
+    // be accepted by the 2FA verification endpoint. Tokens without a type are
+    // legacy access tokens and stay valid until they expire.
+    if (payload.type !== undefined && payload.type !== 'access') {
+      throw new AuthException(ErrorCode.TOKEN_INVALID, 'Invalid token type');
+    }
+
     if (await this.isBlacklisted(token)) {
       throw new AuthException(
         ErrorCode.TOKEN_INVALID,
@@ -144,6 +154,12 @@ export class JwtAuthGuard implements CanActivate {
       role: payload.role,
       tokenVersion,
     };
+
+    // CorrelationIdMiddleware runs before guards, so attach the authenticated
+    // user to the shared request log context for downstream logs.
+    if (request.context) {
+      request.context.userId = request.user.id;
+    }
 
     return true;
   }

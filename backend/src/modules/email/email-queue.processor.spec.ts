@@ -6,6 +6,7 @@ import { LoggingService } from '../../common/logging/logging.service';
 describe('EmailQueueProcessor', () => {
   let processor: EmailQueueProcessor;
   let emailService: EmailService;
+  let logger: { error: jest.Mock; log: jest.Mock; warn: jest.Mock };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -25,11 +26,7 @@ describe('EmailQueueProcessor', () => {
         },
         {
           provide: LoggingService,
-          useValue: {
-            log: jest.fn(),
-            error: jest.fn(),
-            warn: jest.fn(),
-          },
+          useValue: (logger = createLogger()),
         },
       ],
     }).compile();
@@ -37,6 +34,14 @@ describe('EmailQueueProcessor', () => {
     processor = module.get<EmailQueueProcessor>(EmailQueueProcessor);
     emailService = module.get<EmailService>(EmailService);
   });
+
+  function createLogger() {
+    return {
+      log: jest.fn(),
+      error: jest.fn(),
+      warn: jest.fn(),
+    };
+  }
 
   it('should be defined', () => {
     expect(processor).toBeDefined();
@@ -204,6 +209,36 @@ describe('EmailQueueProcessor', () => {
       expect(emailService.sendTransferCompletedNotice).toHaveBeenCalledWith(
         job.data,
       );
+    });
+  });
+
+  describe('handleFailedJob', () => {
+    it('logs jobs after their final retry fails', () => {
+      const job = {
+        id: 12,
+        attemptsMade: 3,
+        failedReason: 'SMTP unavailable',
+        opts: { attempts: 3 },
+      };
+
+      processor.handleFailedJob(job as any);
+
+      expect(logger.error).toHaveBeenCalledWith(
+        'Email job 12 permanently failed after 3 attempts: SMTP unavailable',
+      );
+    });
+
+    it('does not log a permanent failure before retries are exhausted', () => {
+      const job = {
+        id: 12,
+        attemptsMade: 1,
+        failedReason: 'SMTP unavailable',
+        opts: { attempts: 3 },
+      };
+
+      processor.handleFailedJob(job as any);
+
+      expect(logger.error).not.toHaveBeenCalled();
     });
   });
 });

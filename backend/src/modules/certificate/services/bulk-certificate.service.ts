@@ -4,12 +4,17 @@ import {
   BadRequestException,
   NotFoundException,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { InjectQueue } from '@nestjs/bull';
 import type { Queue } from 'bull';
 import { parseCsv } from '../../../common/utils/csv-parser.util';
 import { MetadataSchemaService } from '../../metadata-schema/services/metadata-schema.service';
 import { DuplicateDetectionService } from './duplicate-detection.service';
 import { defaultDuplicateDetectionConfig } from '../config/duplicate-detection.config';
+import type {
+  DuplicateCheckResult,
+  DuplicateDetectionConfig,
+} from '../interfaces/duplicate-detection.interface';
 import { IssueCertificateDto } from '../dto/issue-certificate.dto';
 import {
   BulkIssuePreviewDto,
@@ -18,6 +23,8 @@ import {
 } from '../dto/bulk-issue-certificate.dto';
 import {
   BULK_CERTIFICATE_QUEUE_NAME,
+  BULK_ISSUANCE_ATTEMPTS,
+  BULK_ISSUANCE_BACKOFF_DELAY_MS,
   BulkJobType,
   BulkIssuanceJobData,
 } from '../processors/bulk-certificate.processor';
@@ -72,15 +79,16 @@ export class BulkCertificateService {
       }
     }
 
-    const rowPreviews: BulkIssueRowPreview[] = [];
-    const validIssuanceRows: Array<{
-      dto: IssueCertificateDto;
-      overrideReason?: string;
-    }> = [];
+    const effectiveDuplicateConfig =
+      dto.duplicateConfig ?? defaultDuplicateDetectionConfig;
 
-    let duplicateHits = 0;
-    let blockedRows = 0;
-    let warningRows = 0;
+    const preparedRows: Array<{
+      recipientEmail: string;
+      recipientName: string;
+      title: string;
+      errors: string[];
+      issueDto: IssueCertificateDto;
+    }> = [];
 
     for (let index = 0; index < rawRows.length; index++) {
       const raw = rawRows[index];
@@ -189,20 +197,42 @@ export class BulkCertificateService {
         ...(Object.keys(metadata).length > 0 && { metadata }),
       };
 
-      // Check duplicates
+      preparedRows.push({
+        recipientEmail,
+        recipientName,
+        title,
+        errors,
+        issueDto,
+      });
+    }
+
+    const duplicateResults = await this.checkRowsForDuplicates(
+      preparedRows.map((row) => row.issueDto),
+      effectiveDuplicateConfig,
+    );
+
+    const rowPreviews: BulkIssueRowPreview[] = [];
+    const validIssuanceRows: Array<{
+      dto: IssueCertificateDto;
+      overrideReason?: string;
+    }> = [];
+
+    let duplicateHits = 0;
+    let blockedRows = 0;
+    let warningRows = 0;
+
+    for (let index = 0; index < preparedRows.length; index++) {
+      const { recipientEmail, recipientName, title, issueDto } =
+        preparedRows[index];
+      const errors = [...preparedRows[index].errors];
       let duplicateResult: any = undefined;
-      let isBlockedByDuplicate = false;
-      try {
-        const dupCheck =
-          await this.duplicateDetectionService.checkForDuplicates(
-            issueDto as any,
-            defaultDuplicateDetectionConfig,
-          );
+      const dupCheck = duplicateResults[index];
+
+      if (dupCheck) {
         if (dupCheck.isDuplicate) {
           duplicateHits++;
           if (dupCheck.action === 'block') {
             blockedRows++;
-            isBlockedByDuplicate = true;
             errors.push(
               'Certificate duplicate detection rule blocked this row',
             );
@@ -220,7 +250,7 @@ export class BulkCertificateService {
           isDuplicate: dupCheck.isDuplicate,
           action: dupCheck.action,
           confidence: dupCheck.confidence,
-          matches: dupCheck.matches.map((m) => ({
+          matches: (dupCheck.matches || []).map((m) => ({
             certificateId: m.certificateId,
             similarityScore: m.similarityScore,
             matchType: m.matchType,
@@ -229,10 +259,6 @@ export class BulkCertificateService {
           })),
           message: dupCheck.message,
         };
-      } catch (dupErr) {
-        this.logger.warn(
-          `Duplicate check error on row ${index + 1}: ${dupErr.message}`,
-        );
       }
 
       const isValid = errors.length === 0;
@@ -264,16 +290,28 @@ export class BulkCertificateService {
 
     // Queue issuance job as Bull job if there are valid rows
     if (canQueue) {
+      // The checkpoint id is shared by every retry/resume of this upload, and
+      // each row gets a deterministic idempotency key derived from it so a
+      // re-run returns the existing certificate instead of issuing a second.
+      const checkpointId = randomUUID();
       const jobData: BulkIssuanceJobData = {
         issuerId,
-        rows: validIssuanceRows,
+        checkpointId,
+        rows: validIssuanceRows.map((row, index) => ({
+          ...row,
+          idempotencyKey: `bulk:${checkpointId}:${index}`,
+        })),
       };
 
       const job = await this.bulkQueue.add(
         BulkJobType.PROCESS_BULK_ISSUANCE,
         jobData,
         {
-          attempts: 1,
+          attempts: BULK_ISSUANCE_ATTEMPTS,
+          backoff: {
+            type: 'exponential',
+            delay: BULK_ISSUANCE_BACKOFF_DELAY_MS,
+          },
           removeOnComplete: true,
           removeOnFail: false,
         },
@@ -298,5 +336,53 @@ export class BulkCertificateService {
       jobId: queuedJobId,
       canQueue,
     };
+  }
+
+  private async checkRowsForDuplicates(
+    rows: IssueCertificateDto[],
+    config: DuplicateDetectionConfig,
+  ): Promise<Array<DuplicateCheckResult | undefined>> {
+    if (rows.length === 0) {
+      return [];
+    }
+
+    if (
+      typeof this.duplicateDetectionService.checkForDuplicatesBatch ===
+      'function'
+    ) {
+      try {
+        const results =
+          await this.duplicateDetectionService.checkForDuplicatesBatch(
+            rows as any,
+            config,
+          );
+        if (Array.isArray(results)) {
+          return rows.map((_, index) => results[index]);
+        }
+      } catch (dupErr) {
+        this.logger.warn(
+          `Duplicate check batch error: ${dupErr.message}`,
+        );
+        return rows.map(() => undefined);
+      }
+    }
+
+    const results: Array<DuplicateCheckResult | undefined> = [];
+    for (let index = 0; index < rows.length; index++) {
+      try {
+        results.push(
+          await this.duplicateDetectionService.checkForDuplicates(
+            rows[index] as any,
+            config,
+          ),
+        );
+      } catch (dupErr) {
+        this.logger.warn(
+          `Duplicate check error on row ${index + 1}: ${dupErr.message}`,
+        );
+        results.push(undefined);
+      }
+    }
+    return results;
   }
 }

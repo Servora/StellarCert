@@ -161,7 +161,7 @@ export class WebhooksService {
     const subscriptions = await this.subscriptionRepository.find({
       where: [
         { issuerId, consecutiveFailures: MoreThan(0) },
-        { issuerId, isActive: false },
+        { issuerId, isActive: false, consecutiveFailures: MoreThan(0) },
       ],
       order: { consecutiveFailures: 'DESC' },
     });

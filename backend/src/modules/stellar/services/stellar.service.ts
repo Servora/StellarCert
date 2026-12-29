@@ -172,7 +172,7 @@ export class StellarService implements OnModuleInit {
       const tx = await this.server.transactions().transaction(hash).call();
       return {
         hash: tx.hash,
-        successful: true, // If it exists in Horizon, it was successful
+        successful: tx.successful === true,
         ledger: tx.ledger_attr,
       };
     } catch (error: unknown) {

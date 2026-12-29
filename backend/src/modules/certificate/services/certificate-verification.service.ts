@@ -43,9 +43,17 @@ export class CertificateVerificationService {
     return certificate;
   }
 
-  async verifyCertificate(verificationCode: string): Promise<Certificate> {
+  async verifyCertificate(
+    verificationCode: string,
+    verifiedBy = 'public',
+    ipAddress = 'unknown',
+    userAgent = 'unknown',
+  ): Promise<Certificate> {
     try {
       const certificate = await this.findByVerificationCode(verificationCode);
+
+      certificate.addVerificationRecord(verifiedBy, ipAddress, userAgent);
+      await this.certificateRepository.save(certificate);
 
       // Record successful verification
       await this.verificationRepository.save({
@@ -73,7 +81,18 @@ export class CertificateVerificationService {
       return certificate;
     } catch (error) {
       if (error instanceof NotFoundException) {
-        // Option: Record failed verification in DB too
+        try {
+          await this.verificationRepository.save({
+            certificate: null,
+            success: false,
+            verifiedAt: new Date(),
+          });
+        } catch (persistError) {
+          this.logger.error(
+            `Failed to persist failed verification attempt for code: ${verificationCode}`,
+            persistError instanceof Error ? persistError.stack : undefined,
+          );
+        }
         this.logger.warn(
           `Failed verification attempt with code: ${verificationCode}`,
         );

@@ -65,6 +65,7 @@ const mockedGetPendingTransfers = certificateApi.transfer.getPending as Mock;
 const MOCK_CERT = {
   id: "cert1",
   serialNumber: "CERT-2026-001",
+  verificationCode: "VERIFY-2026-001",
   title: "Blockchain Fundamentals",
   recipientName: "Alice Johnson",
   recipientEmail: "alice@example.com",
@@ -250,7 +251,7 @@ describe("CertificateWallet", () => {
     fireEvent.click(copyBtn);
 
     expect(writeTextMock).toHaveBeenCalledWith(
-      expect.stringContaining("/verify?serial=CERT-2026-001"),
+      expect.stringContaining("/verify?code=VERIFY-2026-001"),
     );
   });
 

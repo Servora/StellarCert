@@ -46,6 +46,18 @@ export class AuthRateLimitMiddleware implements NestMiddleware {
     );
   }
 
+  private getRouteKey(req: Request): string {
+    const combinedPath = `${req.baseUrl || ''}${req.path || ''}`;
+    const rawPath =
+      combinedPath ||
+      (req.originalUrl ? req.originalUrl.split('?')[0] : '') ||
+      (req.url ? req.url.split('?')[0] : '') ||
+      'unknown';
+
+    const normalized = rawPath.replace(/\/+$/, '').toLowerCase();
+    return normalized || '/';
+  }
+
   async use(req: Request, res: Response, next: NextFunction): Promise<void> {
     if (rateLimitsDisabledForTests()) {
       next();
@@ -53,7 +65,8 @@ export class AuthRateLimitMiddleware implements NestMiddleware {
     }
 
     const ip = this.getClientIp(req);
-    const key = `rate:auth:${String(ip)}`;
+    const route = this.getRouteKey(req);
+    const key = `rate:auth:${route}:${String(ip)}`;
 
     try {
       const now = Date.now();

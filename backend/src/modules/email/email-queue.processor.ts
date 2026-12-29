@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Process, Processor } from '@nestjs/bull';
+import { OnQueueFailed, Process, Processor } from '@nestjs/bull';
 import type { Job } from 'bull';
 
 import { EmailService } from './email.service';
@@ -107,8 +107,13 @@ export class EmailQueueProcessor {
   /**
    * Handles jobs that exhausted their configured retry attempts.
    */
-  @Process('failed')
+  @OnQueueFailed()
   handleFailedJob(job: Job): void {
+    const maxAttempts = job.opts?.attempts ?? 1;
+    if ((job.attemptsMade ?? 0) < maxAttempts) {
+      return;
+    }
+
     this.logger.error(
       `Email job ${job.id} permanently failed after ` +
         `${job.attemptsMade} attempts: ${job.failedReason}`,

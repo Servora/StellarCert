@@ -99,7 +99,10 @@ export class IssueCertificateDto {
     additionalFields?: Record<string, unknown>;
   };
 
-  @ApiPropertyOptional({ description: 'Issuer name (for display purposes)' })
+  @ApiPropertyOptional({
+    description:
+      'Ignored; the issuer name is derived from the authenticated account profile',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(255)

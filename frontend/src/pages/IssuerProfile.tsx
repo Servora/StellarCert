@@ -19,6 +19,14 @@ import {
   useUserProfileQuery,
 } from "../api/queries";
 
+/** "Last Login" text that never renders "Invalid Date": placeholder while loading or when unknown. */
+function formatLastLogin(value: string | undefined, isLoading: boolean): string {
+  if (isLoading) return "Loading…";
+  if (!value) return "Never";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleDateString();
+}
+
 const MAX_PROFILE_PICTURE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_PROFILE_PICTURE_TYPES = [
   "image/jpeg",
@@ -477,7 +485,7 @@ const IssuerProfile = () => {
                     className="px-3 py-2 bg-gray-100 border border-l-0 border-gray-300 rounded-r-md text-gray-600 hover:bg-gray-200 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
                     onClick={() => {
                       // Generate new key pair logic would go here
-                      alert("Key generation feature coming soon");
+                      setSuccess("Key generation feature coming soon.");
                     }}
                   >
                     <Shield className="h-4 w-4" />
@@ -570,7 +578,7 @@ const IssuerProfile = () => {
                     Last Login
                   </span>
                   <span className="text-sm text-gray-500 dark:text-slate-500">
-                    {new Date(stats.lastLogin).toLocaleDateString()}
+                    {formatLastLogin(stats.lastLogin, statsQuery.isPending)}
                   </span>
                 </div>
               </div>

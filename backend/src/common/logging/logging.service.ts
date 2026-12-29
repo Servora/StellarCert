@@ -11,7 +11,6 @@ export interface LogContext {
 
 @Injectable()
 export class LoggingService {
-  private contextMap: Map<string, LogContext> = new Map();
   private readonly logger = new NestLogger(LoggingService.name);
 
   constructor(private configService: ConfigService) {}
@@ -27,39 +26,11 @@ export class LoggingService {
    * Create a new context with correlation ID
    */
   createContext(overrides?: Partial<LogContext>): LogContext {
-    const context: LogContext = {
+    return {
       correlationId: this.generateCorrelationId(),
       requestId: uuidv4(),
       ...overrides,
     };
-    if (context.correlationId) {
-      this.contextMap.set(context.correlationId, context);
-    }
-    return context;
-  }
-
-  /**
-   * Get context by correlation ID
-   */
-  getContext(correlationId: string): LogContext | undefined {
-    return this.contextMap.get(correlationId);
-  }
-
-  /**
-   * Update context
-   */
-  updateContext(correlationId: string, updates: Partial<LogContext>): void {
-    const context = this.getContext(correlationId);
-    if (context) {
-      Object.assign(context, updates);
-    }
-  }
-
-  /**
-   * Clear context
-   */
-  clearContext(correlationId: string): void {
-    this.contextMap.delete(correlationId);
   }
 
   /**
@@ -129,19 +100,5 @@ export class LoggingService {
     };
 
     return JSON.stringify(logObject);
-  }
-
-  /**
-   * Get all contexts (for debugging)
-   */
-  getAllContexts(): Map<string, LogContext> {
-    return this.contextMap;
-  }
-
-  /**
-   * Clear all contexts
-   */
-  clearAllContexts(): void {
-    this.contextMap.clear();
   }
 }

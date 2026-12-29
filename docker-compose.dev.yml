@@ -32,9 +32,9 @@ services:
     image: ${POSTGRES_IMAGE:-postgres:15.19-alpine}
     container_name: stellarcert_db
     environment:
-      POSTGRES_DB: stellarwave
-      POSTGRES_USER: stellarwave_user
-      POSTGRES_PASSWORD: stellarwave_password
+      POSTGRES_DB: ${POSTGRES_DB:-stellarwave}
+      POSTGRES_USER: ${POSTGRES_USER:-stellarwave_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stellarwave_password}
     ports:
       - "5432:5432"
     volumes:
@@ -42,7 +42,7 @@ services:
     networks:
       - stellarcert_network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U stellarwave_user -d stellarwave"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5

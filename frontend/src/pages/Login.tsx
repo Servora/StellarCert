@@ -341,7 +341,7 @@ const Login = () => {
               </button>
             ) : (
               <div className="mt-4">
-                <p className="text-sm text-gray-600 mb-2">
+                <p className="text-sm text-gray-600 dark:text-slate-300 mb-2">
                   Enter your account email to receive password reset
                   instructions.
                 </p>

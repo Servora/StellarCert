@@ -20,8 +20,11 @@ describe('CertificateTransferService confirmation-code rate limiting (#1300)', (
   beforeEach(() => {
     const backing = new InMemoryRateLimitStore();
     sharedStore = {
-      consume: (key: string, windowMs: number, now: number): Promise<RateLimitEntry> =>
-        backing.consume(key, windowMs, now),
+      consume: (
+        key: string,
+        windowMs: number,
+        now: number,
+      ): Promise<RateLimitEntry> => backing.consume(key, windowMs, now),
       reset: (key: string): Promise<void> => backing.reset(key),
       prune: (now: number): Promise<void> => backing.prune(now),
     };
@@ -72,12 +75,17 @@ describe('CertificateTransferService confirmation-code rate limiting (#1300)', (
       }),
     };
 
+    const webhooksService = {
+      triggerEvent: jest.fn().mockResolvedValue(undefined),
+    };
+
     service = new CertificateTransferService(
       transferRepo,
       certRepo,
       auditService,
       notificationsService,
       logger,
+      webhooksService as any,
       userRepo,
       undefined,
       undefined,
@@ -86,39 +94,74 @@ describe('CertificateTransferService confirmation-code rate limiting (#1300)', (
   });
 
   it('throttles rapid wrong-code submissions per IP using the shared RateLimitStore', async () => {
-    const approver = { id: 'user-owner', role: 'USER', email: 'newowner@example.com' };
+    const approver = {
+      id: 'user-owner',
+      role: 'USER',
+      email: 'newowner@example.com',
+    };
 
     for (let i = 0; i < 5; i++) {
       await expect(
-        service.approveTransfer('transfer-1', 'WRONG0000000', approver, '198.51.100.10'),
+        service.approveTransfer(
+          'transfer-1',
+          'WRONG0000000',
+          approver,
+          '198.51.100.10',
+        ),
       ).rejects.toThrow();
     }
 
     await expect(
-      service.approveTransfer('transfer-1', 'WRONG0000000', approver, '198.51.100.10'),
+      service.approveTransfer(
+        'transfer-1',
+        'WRONG0000000',
+        approver,
+        '198.51.100.10',
+      ),
     ).rejects.toMatchObject({
       status: HttpStatus.TOO_MANY_REQUESTS,
     });
 
     try {
-      await service.approveTransfer('transfer-1', 'WRONG0000000', approver, '198.51.100.10');
+      await service.approveTransfer(
+        'transfer-1',
+        'WRONG0000000',
+        approver,
+        '198.51.100.10',
+      );
     } catch (err) {
       expect(err).toBeInstanceOf(HttpException);
-      expect((err as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+      expect((err as HttpException).getStatus()).toBe(
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
   });
 
   it('throttles rapid submissions per account across rotating IPs', async () => {
-    const approver = { id: 'user-owner', role: 'USER', email: 'newowner@example.com' };
+    const approver = {
+      id: 'user-owner',
+      role: 'USER',
+      email: 'newowner@example.com',
+    };
 
     for (let i = 0; i < 5; i++) {
       await expect(
-        service.approveTransfer('transfer-1', 'WRONG0000000', approver, `198.51.100.${i + 1}`),
+        service.approveTransfer(
+          'transfer-1',
+          'WRONG0000000',
+          approver,
+          `198.51.100.${i + 1}`,
+        ),
       ).rejects.toThrow();
     }
 
     await expect(
-      service.approveTransfer('transfer-1', 'WRONG0000000', approver, '198.51.100.99'),
+      service.approveTransfer(
+        'transfer-1',
+        'WRONG0000000',
+        approver,
+        '198.51.100.99',
+      ),
     ).rejects.toMatchObject({
       status: HttpStatus.TOO_MANY_REQUESTS,
     });

@@ -34,48 +34,36 @@ export class VersionService {
   }
 
   /**
-   * Get migration guide between two versions
+   * Get the published migration guide for a version pair.
+   *
+   * Only guides for versions that actually shipped may be returned. V2 is an
+   * enum placeholder and is not in SUPPORTED_VERSIONS, so a "1-2" guide would
+   * describe changes that do not exist and mislead third-party integrators.
    */
   getMigrationGuide(
     fromVersion: ApiVersion,
     toVersion: ApiVersion,
   ): MigrationGuideDto {
-    // This is a placeholder implementation
-    // In a real application, you would store migration guides in a database or configuration
-    const guides: Record<string, MigrationGuideDto> = {
-      '1-2': {
-        fromVersion: ApiVersion.V1,
-        toVersion: ApiVersion.V2,
-        breakingChanges: [
-          'Authentication endpoints now require API key in addition to JWT',
-          'Certificate response format changed to include additional metadata',
-          'Date fields now use ISO 8601 format instead of Unix timestamps',
-        ],
-        newFeatures: [
-          'Batch certificate operations',
-          'Enhanced search capabilities with filters',
-          'Webhook support for certificate events',
-          'Rate limiting headers in responses',
-        ],
-        migrationSteps: [
-          'Update authentication to include API key header',
-          'Update date parsing to handle ISO 8601 format',
-          'Review and update certificate response handling',
-          'Test all endpoints with new response format',
-          'Update error handling for new error codes',
-        ],
-      },
-    };
+    const unavailable = (message: string): MigrationGuideDto => ({
+      fromVersion,
+      toVersion,
+      breakingChanges: [],
+      newFeatures: [],
+      migrationSteps: [message],
+    });
 
-    const key = `${fromVersion}-${toVersion}`;
+    if (
+      !this.isVersionSupported(fromVersion) ||
+      !this.isVersionSupported(toVersion)
+    ) {
+      return unavailable('No migration guide available for this version pair');
+    }
+
+    // Published guides would be keyed here, e.g. '1-2'. None have shipped yet.
+    const guides: Record<string, MigrationGuideDto> = {};
     return (
-      guides[key] || {
-        fromVersion,
-        toVersion,
-        breakingChanges: [],
-        newFeatures: [],
-        migrationSteps: ['No migration guide available for this version pair'],
-      }
+      guides[`${fromVersion}-${toVersion}`] ??
+      unavailable('No migration guide available for this version pair')
     );
   }
 

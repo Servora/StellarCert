@@ -1,0 +1,30 @@
+# Adds Alertmanager and Grafana (http://localhost:3001). Set ALERT_WEBHOOK_URL and GRAFANA_ADMIN_PASSWORD, then:
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d
+services:
+  prometheus:
+    networks: { default: {} }
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    profiles: [monitoring]
+    configs: [{ source: alertmanager, target: /etc/alertmanager/alertmanager.yml }]
+  grafana:
+    image: grafana/grafana:11.6.0
+    profiles: [monitoring]
+    ports: ['127.0.0.1:3001:3000']
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
+    volumes: ['./monitoring/grafana/dashboards:/src:ro']
+    entrypoint: ['/bin/sh', '-c', "mkdir -p /tmp/dash && sed 's/$${DS_PROMETHEUS}/prometheus/g' /src/backend-overview.json > /tmp/dash/backend.json && exec /run.sh"]
+    configs:
+      - { source: datasource, target: /etc/grafana/provisioning/datasources/prometheus.yml }
+      - { source: dashboards, target: /etc/grafana/provisioning/dashboards/default.yml }
+configs:
+  alertmanager:
+    content: |
+      { route: { receiver: webhook }, receivers: [{ name: webhook, webhook_configs: [{ url: '${ALERT_WEBHOOK_URL:?set ALERT_WEBHOOK_URL}' }] }] }
+  datasource:
+    content: |
+      { apiVersion: 1, datasources: [{ name: Prometheus, uid: prometheus, type: prometheus, access: proxy, url: 'http://prometheus:9090', isDefault: true }] }
+  dashboards:
+    content: |
+      { apiVersion: 1, providers: [{ name: default, type: file, options: { path: /tmp/dash } }] }
